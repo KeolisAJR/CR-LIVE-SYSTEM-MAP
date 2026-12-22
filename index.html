@@ -879,6 +879,7 @@ async function tripAlerts(trip,routeId){if(!trip)return [];try{
  $('popup').hidden=false;
  const rows=[
  ['Train',v._trainName||a.label||trip||v.id],
+ ['Destination',sch.length ? (sch[sch.length-1].name || 'Not available') : 'Not available'],
  ['Vehicle ID',v.id],
  ['Operating Status',({IN_TRANSIT_TO:'In transit',INCOMING_AT:'Approaching station',STOPPED_AT:'Stopped at station'})[a.current_status]||a.current_status||'Not reported'],
  ['Previous Stop',prev?.name||pos?.from||'Not available'],
