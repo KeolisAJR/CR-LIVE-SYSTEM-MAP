@@ -1,0 +1,958 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>MBTA Commuter Rail Live Schematic v1.1.3</title>
+    <style>
+        * {
+            box-sizing: border-box
+        }
+
+        body {
+            margin: 0;
+            font: 14px system-ui;
+            background: #edf0f5;
+            color: #1c293b
+        }
+
+        header {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+            padding: 10px 16px;
+            background: #18243a;
+            color: white
+        }
+
+        header button,
+        header select {
+            padding: 7px;
+            border-radius: 6px;
+            border: 0
+        }
+
+        main {
+            display: flex;
+            height: calc(100vh - 64px);
+            min-height: 380px
+        }
+
+        #mapwrap {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            touch-action: none;
+            background: white
+        }
+
+        svg {
+            width: 100%;
+            height: 100%;
+            display: block
+        }
+
+        aside {
+            width: 310px;
+            overflow: auto;
+            padding: 16px;
+            background: #fff;
+            border-left: 1px solid #ddd
+        }
+
+        #detail {
+            white-space: pre-wrap;
+            line-height: 1.6
+        }
+
+        #status {
+            font-size: 12px
+        }
+
+        .train {
+            cursor: pointer
+        }
+
+        .train circle {
+            fill: #ffcb4c;
+            stroke: #1c293b;
+            stroke-width: 2
+        }
+
+        .train text {
+            font: bold 12px system-ui;
+            fill: #142039;
+            paint-order: stroke;
+            stroke: #ffcb4c;
+            stroke-width: 3
+        }
+
+        .train polygon {
+            fill: #152c53
+        }
+
+        .train:hover circle {
+            fill: #fff
+        }
+
+        @media(max-width:650px) {
+            main {
+                flex-direction: column
+            }
+
+            aside {
+                width: auto;
+                height: 30%;
+                border-left: 0;
+                border-top: 1px solid #ddd
+            }
+
+            #mapwrap {
+                height: 100%
+            }
+        }
+
+        #popup {
+            position: absolute;
+            right: 20px;
+            top: 95px;
+            width: min(360px, calc(100vw - 40px));
+            max-height: 75vh;
+            overflow: auto;
+            padding: 18px;
+            background: white;
+            border: 1px solid #c9d0df;
+            border-radius: 12px;
+            box-shadow: 0 14px 45px #18243a50;
+            z-index: 5
+        }
+
+        #popup[hidden] {
+            display: none
+        }
+
+        #popupBody {
+            white-space: pre-wrap;
+            line-height: 1.6
+        }
+
+        #closePopup {
+            float: right;
+            border: 0;
+            background: #eef1f7;
+            border-radius: 6px;
+            font-size: 22px;
+            cursor: pointer
+        }
+
+        #labels {
+            pointer-events: none
+        }
+
+        #labels text {
+            font-family: Arial, sans-serif
+        }
+
+        @media(max-width:650px) {
+            #popup {
+                top: 80px;
+                right: 8px;
+                width: calc(100vw - 16px);
+                max-height: 60vh
+            }
+        }
+    
+/* v1.1: compact, accessible vehicle markers. All original map artwork retained. */
+.train { cursor:pointer; outline:none; }
+.train .train-hit,.train:hover .train-hit { fill:transparent; stroke:none; pointer-events:all; }
+.train .train-body { stroke:#172334; stroke-width:1.1; }
+.train .train-number { font:600 8.5px system-ui,sans-serif; paint-order:normal; stroke:none; pointer-events:none; }
+.train .train-arrow { fill:#172334; pointer-events:none; }
+.train:focus-visible .train-body,.train:hover .train-body { stroke:#fff; stroke-width:2; }
+.train.delay-green .train-body {fill:#3bbf75}
+.train.delay-yellow .train-body {fill:#f4d34e}
+.train.delay-orange .train-body {fill:#f39939}
+.train.delay-red .train-body {fill:#e64c4c}
+.train.delay-critical .train-body {fill:#e64c4c}
+.train.delay-unknown .train-body {fill:#aeb8c7}
+@keyframes severe-delay {0%,49%{fill:#e64c4c}50%,100%{fill:#101820}}
+.train.delay-critical .train-body {animation:severe-delay 1.1s steps(1,end) infinite}
+@media(prefers-reduced-motion:reduce){.train.delay-critical .train-body{animation:none;fill:#101820;stroke:#e64c4c;stroke-width:2}}
+#popup{z-index:30} #popupBody{overflow-wrap:anywhere} #popupBody .kv{display:grid;grid-template-columns:115px minmax(0,1fr);gap:6px;padding:5px 0;border-bottom:1px solid #e9edf3} #popupBody .key{font-weight:650;color:#506079} #popupBody .value{color:#19283d} #popupBody .alert{margin:8px 0;padding:9px;border-left:3px solid #e49c25;background:#fff8e8}
+#delayLegend{font-size:11px;color:#e7edf8;display:flex;align-items:center;gap:6px;flex-wrap:wrap}#delayLegend .swatch{width:9px;height:9px;border-radius:50%;display:inline-block}
+</style>
+</head>
+
+<body>
+    <header><strong>MBTA Commuter Rail | Live topology test</strong><span id="status">Initializing…</span><button
+            id="fit">Fit</button><button id="plus">Zoom +</button><button id="minus">Zoom −</button><label>Refresh
+            <select id="interval">
+                <option value="10000">10 sec</option>
+                <option value="5000">5 sec</option>
+            </select></label><span id="delayLegend" aria-label="Train delay legend"><span class="swatch" style="background:#3bbf75"></span>0–5 <span class="swatch" style="background:#f4d34e"></span>6–8 <span class="swatch" style="background:#f39939"></span>9–14 <span class="swatch" style="background:#e64c4c"></span>15–30 <span class="swatch" style="background:#101820;border:1px solid #e64c4c"></span>&gt;30 <span class="swatch" style="background:#aeb8c7"></span>Unknown (minutes late)</span></header>
+    <main>
+        <div id="mapwrap"><svg id="map" viewBox="0 0 1876 1737" xmlns="http://www.w3.org/2000/svg">
+                <g id="scene">
+                    <g id="rails">
+                        <path id="track-00" d="M1095.5 667L1035 607H94" stroke="#7852a3" stroke-width="8" fill="none"
+                            stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-01" d="M1097 669L890.5 462V139.5L828.5 83.5" stroke="#7852a3" stroke-width="8"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-02" d="M1096 672.5V590.5L1124.5 562V29.5" stroke="#7852a3" stroke-width="8"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-03" d="M1096 675V590.5L1222 464.5H1360.5L1505.5 317" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-04" d="M1511 312L1798.5 25" stroke="#7852a3" stroke-width="8" fill="none"
+                            stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-05" d="M1505.5 310V24" stroke="#7852a3" stroke-width="8" fill="none"
+                            stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-06" d="M1166 819V842.5H106" stroke="#7852a3" stroke-width="8" fill="none"
+                            stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-07" d="M1166 821.5V843.5L1053.5 843L822 1076.5H271" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-08" d="M1167 820.5V855.5L792.5 1229" stroke="#7852a3" stroke-width="8"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-09" d="M1167 821.5V843H1053.5L793.5 1103.5V1228L469 1554" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-10" d="M565 1456L594 1484L627.5 1451" stroke="#7852a3" stroke-width="8"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-11" d="M792 1410V1393L777.5 1379H698L621 1457" stroke="#7852a3" stroke-width="5"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-12" d="M795.5 1313L803.5 1325L876.5 1399" stroke="#7852a3" stroke-width="8"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-13" d="M1166.5 822.5V842.5H1055L793.5 1103.5L791.5 1726" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-14" d="M1166.5 820V1094L1252 1180L1505.5 1432.27V1474" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-15" d="M1166.5 820V1094L1252 1180V1512L1464.5 1723.5" stroke="#7852a3"
+                            stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-16" d="M1166.5 823V1093L1234.5 1162.5H1655.5V1327" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-17" d="M1167 820.5V1094.5L1252.5 1180.5V1512.5H1161V1543" stroke="#7852a3"
+                            stroke-width="8" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-18" d="M1161.5 1547V1718" stroke="#7852a3" stroke-width="8" fill="none"
+                            stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-19" d="M1161 1546.5V1556L1049 1667.5" stroke="#7852a3" stroke-width="8"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                        <path id="track-20" d="M1125 165L1121.5 174H892L888 187.5" stroke="#7852a3" stroke-width="6"
+                            fill="none" stroke-linejoin="round" stroke-linecap="round" />
+                    </g>
+                    <g id="stations">
+                        <circle cx="1096" cy="673" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="970" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="887" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="839" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="790" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="742" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="692" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="644" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="595" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="546" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="497" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="451" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="399" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="351" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="302" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="254" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="204" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="156" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="96" cy="607" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1096" cy="673" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="422" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="374" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="327" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="280" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="234" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="188" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="872" cy="124" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="827" cy="83" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1096" cy="673" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="491" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="443" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="400" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="367" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="333" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="299" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="265" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="229" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="195" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="161" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="127" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="92" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="58" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="24" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1096" cy="673" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1192" cy="495" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1324" cy="464" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1382" cy="441" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1423" cy="400" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1466" cy="357" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1506" cy="317" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1549" cy="274" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1631" cy="191" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1675" cy="148" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1716" cy="108" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1758" cy="66" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1797" cy="25" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1505" cy="249" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1506" cy="191" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1506" cy="137" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1506" cy="81" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1506" cy="20" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1052" cy="843" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="922" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="868" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="813" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="758" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="704" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="649" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="594" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="539" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="485" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="431" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="376" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="322" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="264" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="211" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="157" cy="842" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="103" cy="843" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="921" cy="976" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="822" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="733" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="666" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="599" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="531" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="465" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="398" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="330" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="265" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1063" cy="958" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1024" cy="998" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="983" cy="1038" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="940" cy="1081" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="907" cy="1116" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="871" cy="1150" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="837" cy="1184" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1229" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1052" cy="843" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="921" cy="976" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1164" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1229" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="764" cy="1259" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="731" cy="1290" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="704" cy="1318" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="673" cy="1348" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="643" cy="1379" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="615" cy="1408" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="583" cy="1438" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="554" cy="1467" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="524" cy="1498" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="495" cy="1527" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="469" cy="1556" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="623" cy="1455" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1052" cy="843" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="921" cy="976" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1164" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1269" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1308" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1357" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1410" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1462" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1514" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="792" cy="1566" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="792" cy="1619" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="792" cy="1670" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="791" cy="1723" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="836" cy="1358" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="879" cy="1402" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="946" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1190" cy="1116" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1180" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1305" cy="1232" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1350" cy="1278" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1396" cy="1324" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1445" cy="1372" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1490" cy="1418" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1505" cy="1470" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1466" cy="1726" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1415" cy="1675" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1364" cy="1624" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1312" cy="1573" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1260" cy="1520" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1330" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1180" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="946" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1190" cy="1116" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1180" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1328" cy="1163" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1415" cy="1163" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1503" cy="1163" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1590" cy="1163" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1656" cy="1223" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1656" cy="1276" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1656" cy="1329" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="816" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1166" cy="946" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1190" cy="1116" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1180" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1230" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1280" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1330" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1381" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1252" cy="1430" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1235" cy="1513" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1161" cy="1541" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1162" cy="1638" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1162" cy="1721" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1100" cy="1616" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1048" cy="1669" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="890" cy="188" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="1125" cy="161" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="793" cy="1230" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                        <circle cx="822" cy="1077" r="5.5" fill="white" stroke="#65418c" stroke-width="2" />
+                    </g>
+                    <g id="labels"><text transform="translate(1112 693) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">North Station</text><text transform="translate(962 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Porter</text><text
+                            transform="translate(879 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Belmont</text><text transform="translate(831 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Waverly</text><text
+                            transform="translate(782 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Waltham</text><text transform="translate(734 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Brandeis/Roberts</text><text
+                            transform="translate(684 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Kendal Green</text><text transform="translate(636 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Hastings</text><text
+                            transform="translate(587 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Silver Hill</text><text transform="translate(538 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Lincoln</text><text
+                            transform="translate(489 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Concord</text><text transform="translate(443 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">West Concord</text><text
+                            transform="translate(391 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">South Acton</text><text transform="translate(343 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Littleton/Route 495</text><text
+                            transform="translate(294 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Ayer</text><text transform="translate(246 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Shirley</text><text
+                            transform="translate(196 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">North Leominster</text><text
+                            transform="translate(148 594) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Fitchburg</text><text transform="translate(88 594) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Wachusett</text><text
+                            transform="translate(902 415) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">West Medford</text><text transform="translate(902 367) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Wedgemere</text><text
+                            transform="translate(902 320) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Winchester Center</text><text
+                            transform="translate(902 273) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Mishawum</text><text transform="translate(902 227) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Anderson/Woburn</text><text
+                            transform="translate(884 117) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">North Billerica</text><text transform="translate(839 76) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Lowell</text><text
+                            transform="translate(1035 484) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Malden Center</text><text transform="translate(1137 436) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Oak Grove</text><text
+                            transform="translate(1137 393) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Wyoming Hill</text><text transform="translate(1137 360) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Melrose/Cedar Park</text><text
+                            transform="translate(1137 326) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Melrose Highlands</text><text
+                            transform="translate(1137 292) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Greenwood</text><text transform="translate(1137 258) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Wakefield</text><text
+                            transform="translate(1137 222) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Reading</text><text transform="translate(1137 188) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">North Wilmington</text><text
+                            transform="translate(1137 154) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">North Wilmington</text><text
+                            transform="translate(1137 120) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Andover</text><text transform="translate(1137 85) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Andover</text><text
+                            transform="translate(1137 51) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Bradford</text><text transform="translate(1137 17) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Haverhill</text><text
+                            transform="translate(1204 499) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Chelsea</text><text transform="translate(1334 485) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">River Works</text><text
+                            transform="translate(1398 446) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Lynn</text><text transform="translate(1439 401) rotate(0
+                            )" text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Swampscott</text><text
+                            transform="translate(1476 361) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Salem</text><text transform="translate(1520 323) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Beverly</text><text
+                            transform="translate(1564 277) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Montserrat</text><text transform="translate(1649 195) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Beverly Farms</text><text
+                            transform="translate(1690 151) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Manchester</text><text transform="translate(1736 111) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">West Gloucester</text><text
+                            transform="translate(1778 69) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Gloucester</text><text transform="translate(1807 16) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Rockport</text><text
+                            transform="translate(1415 242) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">North Beverly</text><text transform="translate(1390 184) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Hamilton/Wenham</text><text
+                            transform="translate(1518 130) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Ipswich</text><text transform="translate(1518 74) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Rowley</text><text
+                            transform="translate(1518 13) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Newburyport</text><text transform="translate(914 829) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Lansdowne</text><text
+                            transform="translate(860 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Boston Landing</text><text
+                            transform="translate(805 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Newtonville</text><text transform="translate(750 829) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">West Newton</text><text
+                            transform="translate(696 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Auburndale</text><text transform="translate(641 829) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Wellesley Farms</text><text
+                            transform="translate(586 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Wellesley Hills</text><text
+                            transform="translate(531 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Wellesley Square</text><text
+                            transform="translate(477 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Natick Center</text><text transform="translate(423 829) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">West Natick</text><text
+                            transform="translate(368 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Framingham</text><text transform="translate(314 829) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Ashland</text><text
+                            transform="translate(256 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Southborough</text><text transform="translate(203 829) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Westborough</text><text
+                            transform="translate(149 829) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Grafton</text><text transform="translate(95 830) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Worcester</text><text
+                            transform="translate(725 1064) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Roslindale Village</text><text
+                            transform="translate(658 1064) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Bellevue</text><text transform="translate(591 1064) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Highland</text><text
+                            transform="translate(523 1064) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">West Roxbury</text><text transform="translate(457 1064) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Hersey</text><text
+                            transform="translate(390 1064) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Needham Junction</text><text
+                            transform="translate(322 1064) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Needham Center</text><text
+                            transform="translate(257 1064) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Needham Heights</text><text
+                            transform="translate(1077 962) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Newmarket</text><text transform="translate(1038 1002) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Uphams Corner</text><text
+                            transform="translate(997 1042) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Four Corners/Geneva</text><text
+                            transform="translate(954 1085) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Talbot Ave</text><text transform="translate(921 1120) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Morton St</text><text
+                            transform="translate(885 1154) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Blue Hill Ave</text><text transform="translate(851 1188) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Fairmount</text><text
+                            transform="translate(807 1233) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Readville</text><text transform="translate(709 1250) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Endicott</text><text
+                            transform="translate(577 1281) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Dedham Corporate Center</text><text
+                            transform="translate(644 1309) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Islington</text><text transform="translate(581 1339) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Norwood Depot</text><text
+                            transform="translate(540 1370) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Norwood Central</text><text
+                            transform="translate(505 1399) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Windsor Gardens</text><text
+                            transform="translate(500 1429) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Plimptonville</text><text transform="translate(504 1458) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Walpole</text><text
+                            transform="translate(474 1489) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Norfolk</text><text transform="translate(365 1518) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Franklin/Dean College</text><text
+                            transform="translate(479 1576) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Forge Park/495</text><text transform="translate(635 1457) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Foxboro</text><text
+                            transform="translate(1064 836) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Back Bay</text><text transform="translate(938 979) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Ruggles</text><text
+                            transform="translate(725 1167) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Hyde Park</text><text transform="translate(805 1273) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Route 128</text><text
+                            transform="translate(805 1301) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Canton Junction</text><text
+                            transform="translate(742 1360) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Sharon</text><text transform="translate(725 1413) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Mansfield</text><text
+                            transform="translate(805 1465) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Attleboro</text><text transform="translate(805 1517) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">South Attleboro</text><text
+                            transform="translate(804 1569) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Pawtucket/Central Falls</text><text
+                            transform="translate(804 1622) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Providence</text><text transform="translate(804 1673) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">TF Green</text><text
+                            transform="translate(803 1726) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Wickford Junction</text><text
+                            transform="translate(848 1351) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Canton Center</text><text transform="translate(891 1395) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Stoughton</text>
+                        <text transform="translate(1315 1223) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">
+                            <tspan x="0" dy="0">South</tspan>
+                            <tspan x="0" dy="14">Weymouth</tspan>
+                        </text>
+                        <text transform="translate(1360 1269) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Abington</text><text transform="translate(1406 1315) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Whitman</text><text
+                            transform="translate(1455 1363) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Hanson</text><text transform="translate(1500 1409) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Halifax</text><text
+                            transform="translate(1515 1461) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Kingston</text><text transform="translate(1476 1717) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Hyannis</text><text
+                            transform="translate(1425 1666) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Bourne</text><text transform="translate(1374 1615) rotate(-45)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Buzzards Bay</text><text
+                            transform="translate(1322 1564) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Wareham Village</text><text
+                            transform="translate(1270 1511) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Lakeville</text><text transform="translate(1176 807) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">South Station</text><text
+                            transform="translate(1340 1156) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Weymouth Landing/East Braintree</text><text
+                            transform="translate(1427 1156) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">East Weymouth</text><text
+                            transform="translate(1515 1156) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">West Hingham</text><text
+                            transform="translate(1602 1156) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Nantasket Junction</text><text
+                            transform="translate(1668 1216) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Cohasset</text><text transform="translate(1668 1269) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">North Scituate</text><text
+                            transform="translate(1668 1322) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Greenbush</text><text transform="translate(1178 950) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">JFK/UMass</text><text
+                            transform="translate(1202 1109) rotate(-45)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Quincy Center</text><text transform="translate(1184 1183) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Braintree</text><text
+                            transform="translate(1130 1234) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Holbrook/Randolph</text><text
+                            transform="translate(1192 1283) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Montello</text><text transform="translate(1188 1333) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Brockton</text><text
+                            transform="translate(1186 1385) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Campello</text><text transform="translate(1172 1434) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Bridgewater</text><text
+                            transform="translate(1152 1499) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Middleborough</text><text transform="translate(1173 1545) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">East Taunton</text><text
+                            transform="translate(1172 1639) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Church Street</text><text transform="translate(1172 1722) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">New Bedford</text><text
+                            transform="translate(1037 1617) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Freetown</text><text transform="translate(1048 1690) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Fall River Depot</text><text
+                            transform="translate(902 192) rotate(0)" text-anchor="start" font-size="12"
+                            font-weight="550" fill="#243047" paint-order="stroke" stroke="white" stroke-width="3"
+                            stroke-linejoin="round">Wilmington</text><text transform="translate(834 1080) rotate(0)"
+                            text-anchor="start" font-size="12" font-weight="550" fill="#243047" paint-order="stroke"
+                            stroke="white" stroke-width="3" stroke-linejoin="round">Forest Hills</text>
+                    </g>
+                    <g id="vehicles"></g>
+                </g>
+            </svg></div>
+        <div id="detail" hidden></div><div id="diag" hidden></div>
+    </main>
+    <div id="popup" role="dialog" aria-label="Train details" aria-modal="false" hidden><button id="closePopup"
+            aria-label="Close details">×</button>
+        <h2>Train details</h2>
+        <div id="popupBody"></div>
+    </div>
+    <script>const MODEL = { "schemaVersion": 1, "svgViewBox": "0 0 1876 1737", "stations": [{ "id": "node-001", "x": 1096, "y": 673, "name": "North Station", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-002", "x": 970, "y": 607, "name": "Porter", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-003", "x": 887, "y": 607, "name": "Belmont", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-004", "x": 839, "y": 607, "name": "Waverly", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-005", "x": 790, "y": 607, "name": "Waltham", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-006", "x": 742, "y": 607, "name": "Brandeis/Roberts", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-007", "x": 692, "y": 607, "name": "Kendal Green", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-008", "x": 644, "y": 607, "name": "Hastings", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-009", "x": 595, "y": 607, "name": "Silver Hill", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-010", "x": 546, "y": 607, "name": "Lincoln", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-011", "x": 497, "y": 607, "name": "Concord", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-012", "x": 451, "y": 607, "name": "West Concord", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-013", "x": 399, "y": 607, "name": "South Acton", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-014", "x": 351, "y": 607, "name": "Littleton/Route 495", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-015", "x": 302, "y": 607, "name": "Ayer", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-016", "x": 254, "y": 607, "name": "Shirley", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-017", "x": 204, "y": 607, "name": "North Leominster", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-018", "x": 156, "y": 607, "name": "Fitchburg", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-019", "x": 96, "y": 607, "name": "Wachusett", "line": "CR-Fitchburg", "order": "", "section": 0, "confidence": "likely" }, { "id": "node-020", "x": 1096, "y": 673, "name": "North Station", "line": "CR-Lowell", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-021", "x": 890, "y": 422, "name": "West Medford", "line": "CR-Lowell, CR-Haverhill", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-022", "x": 890, "y": 374, "name": "Wedgemere", "line": "CR-Lowell, CR-Haverhill", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-023", "x": 890, "y": 327, "name": "Winchester Center", "line": "CR-Lowell, CR-Haverhill", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-024", "x": 890, "y": 280, "name": "Mishawum", "line": "CR-Lowell, CR-Haverhill", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-025", "x": 890, "y": 234, "name": "Anderson/Woburn", "line": "CR-Lowell, CR-Haverhill", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-026", "x": 890, "y": 188, "name": "Anderson/Woburn", "line": "CR-Lowell", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-027", "x": 872, "y": 124, "name": "North Billerica", "line": "CR-Lowell", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-028", "x": 827, "y": 83, "name": "Lowell", "line": "CR-Lowell", "order": "", "section": 1, "confidence": "likely" }, { "id": "node-029", "x": 1096, "y": 673, "name": "North Station", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-030", "x": 1125, "y": 491, "name": "Malden Center", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-031", "x": 1125, "y": 443, "name": "Oak Grove", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-032", "x": 1125, "y": 400, "name": "Wyoming Hill", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-033", "x": 1125, "y": 367, "name": "Melrose/Cedar Park", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-034", "x": 1125, "y": 333, "name": "Melrose Highlands", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-035", "x": 1125, "y": 299, "name": "Greenwood", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-036", "x": 1125, "y": 265, "name": "Wakefield", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-037", "x": 1125, "y": 229, "name": "Reading", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-038", "x": 1125, "y": 195, "name": "North Wilmington", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-039", "x": 1125, "y": 161, "name": "North Wilmington", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-040", "x": 1125, "y": 127, "name": "Andover", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-041", "x": 1125, "y": 92, "name": "Andover", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-042", "x": 1125, "y": 58, "name": "Bradford", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-043", "x": 1125, "y": 24, "name": "Haverhill", "line": "CR-Haverhill", "order": "", "section": 2, "confidence": "likely" }, { "id": "node-044", "x": 1096, "y": 673, "name": "North Station", "line": "CR-Fitchburg, CR-Lowell, CR-Haverhill, CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-045", "x": 1192, "y": 495, "name": "Chelsea", "line": "CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-046", "x": 1324, "y": 464, "name": "River Works", "line": "CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-047", "x": 1382, "y": 441, "name": "Lynn", "line": "CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-048", "x": 1423, "y": 400, "name": "Swampscott", "line": "CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-049", "x": 1466, "y": 357, "name": "Salem", "line": "CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-050", "x": 1506, "y": 317, "name": "Beverly", "line": "CR-Newburyport, CR-Rockport", "order": "", "section": 3, "confidence": "likely" }, { "id": "node-051", "x": 1549, "y": 274, "name": "Montserrat", "line": "CR-Rockport", "order": "", "section": 4, "confidence": "likely" }, { "id": "node-052", "x": 1631, "y": 191, "name": "Beverly Farms", "line": "CR-Rockport", "order": "", "section": 4, "confidence": "likely" }, { "id": "node-053", "x": 1675, "y": 148, "name": "Manchester", "line": "CR-Rockport", "order": "", "section": 4, "confidence": "likely" }, { "id": "node-054", "x": 1716, "y": 108, "name": "West Gloucester", "line": "CR-Rockport", "order": "", "section": 4, "confidence": "likely" }, { "id": "node-055", "x": 1758, "y": 66, "name": "Gloucester", "line": "CR-Rockport", "order": "", "section": 4, "confidence": "likely" }, { "id": "node-056", "x": 1797, "y": 25, "name": "Rockport", "line": "CR-Rockport", "order": "", "section": 4, "confidence": "likely" }, { "id": "node-057", "x": 1505, "y": 249, "name": "North Beverly", "line": "CR-Newburyport", "order": "", "section": 5, "confidence": "likely" }, { "id": "node-058", "x": 1506, "y": 191, "name": "Hamilton/Wenham", "line": "CR-Newburyport", "order": "", "section": 5, "confidence": "likely" }, { "id": "node-059", "x": 1506, "y": 137, "name": "Ipswich", "line": "CR-Newburyport", "order": "", "section": 5, "confidence": "likely" }, { "id": "node-060", "x": 1506, "y": 81, "name": "Rowley", "line": "CR-Newburyport", "order": "", "section": 5, "confidence": "likely" }, { "id": "node-061", "x": 1506, "y": 20, "name": "Newburyport", "line": "CR-Newburyport", "order": "", "section": 5, "confidence": "likely" }, { "id": "node-062", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-063", "x": 1052, "y": 843, "name": "South Station", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-064", "x": 922, "y": 842, "name": "Lansdowne", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-065", "x": 868, "y": 842, "name": "Boston Landing", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-066", "x": 813, "y": 842, "name": "Newtonville", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-067", "x": 758, "y": 842, "name": "West Newton", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-068", "x": 704, "y": 842, "name": "Auburndale", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-069", "x": 649, "y": 842, "name": "Wellesley Farms", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-070", "x": 594, "y": 842, "name": "Wellesley Hills", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-071", "x": 539, "y": 842, "name": "Wellesley Square", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-072", "x": 485, "y": 842, "name": "Natick Center", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-073", "x": 431, "y": 842, "name": "West Natick", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-074", "x": 376, "y": 842, "name": "Framingham", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-075", "x": 322, "y": 842, "name": "Ashland", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-076", "x": 264, "y": 842, "name": "Southborough", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-077", "x": 211, "y": 842, "name": "Westborough", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-078", "x": 157, "y": 842, "name": "Grafton", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-079", "x": 103, "y": 843, "name": "Worcester", "line": "CR-Worcester", "order": "", "section": 6, "confidence": "likely" }, { "id": "node-080", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-081", "x": 921, "y": 976, "name": "South Station", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-082", "x": 822, "y": 1077, "name": "Ruggles", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-083", "x": 733, "y": 1077, "name": "Roslindale Village", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-084", "x": 666, "y": 1077, "name": "Bellevue", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-085", "x": 599, "y": 1077, "name": "Highland", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-086", "x": 531, "y": 1077, "name": "West Roxbury", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-087", "x": 465, "y": 1077, "name": "Hersey", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-088", "x": 398, "y": 1077, "name": "Needham Junction", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-089", "x": 330, "y": 1077, "name": "Needham Center", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-090", "x": 265, "y": 1077, "name": "Needham Heights", "line": "CR-Needham", "order": "", "section": 7, "confidence": "likely" }, { "id": "node-091", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-092", "x": 1063, "y": 958, "name": "Newmarket", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-093", "x": 1024, "y": 998, "name": "Uphams Corner", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-094", "x": 983, "y": 1038, "name": "Four Corners/Geneva", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-095", "x": 940, "y": 1081, "name": "Talbot Ave", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-096", "x": 907, "y": 1116, "name": "Morton St", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-097", "x": 871, "y": 1150, "name": "Blue Hill Ave", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-098", "x": 837, "y": 1184, "name": "Fairmount", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-099", "x": 793, "y": 1229, "name": "Readville", "line": "CR-Fairmount", "order": "", "section": 8, "confidence": "likely" }, { "id": "node-100", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-101", "x": 1052, "y": 843, "name": "South Station", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-102", "x": 921, "y": 976, "name": "Back Bay", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-103", "x": 793, "y": 1164, "name": "Ruggles", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-104", "x": 793, "y": 1229, "name": "Hyde Park", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-105", "x": 764, "y": 1259, "name": "Endicott", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-106", "x": 731, "y": 1290, "name": "Dedham Corporate Center", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-107", "x": 704, "y": 1318, "name": "Islington", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-108", "x": 673, "y": 1348, "name": "Norwood Depot", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-109", "x": 643, "y": 1379, "name": "Norwood Central", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-110", "x": 615, "y": 1408, "name": "Windsor Gardens", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-111", "x": 583, "y": 1438, "name": "Plimptonville", "line": "CR-Franklin, CR-Foxboro", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-112", "x": 554, "y": 1467, "name": "Walpole", "line": "CR-Franklin", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-113", "x": 524, "y": 1498, "name": "Norfolk", "line": "CR-Franklin", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-114", "x": 495, "y": 1527, "name": "Franklin/Dean College", "line": "CR-Franklin", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-115", "x": 469, "y": 1556, "name": "Forge Park/495", "line": "CR-Franklin", "order": "", "section": 9, "confidence": "likely" }, { "id": "node-116", "x": 623, "y": 1455, "name": "Foxboro", "line": "CR-Foxboro", "order": "", "section": 11, "confidence": "review" }, { "id": "node-117", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Providence, CR-Stoughton", "order": "", "section": 13, "confidence": "review" }, { "id": "node-118", "x": 1052, "y": 843, "name": "Back Bay", "line": "CR-Providence, CR-Stoughton, CR-Worcester, CR-Needham, CR-Franklin, CR-Foxboro, CapeFLYER", "order": "", "section": 13, "confidence": "review" }, { "id": "node-119", "x": 921, "y": 976, "name": "Ruggles", "line": "CR-Providence, CR-Stoughton, CR-Needham, CR-Franklin, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-120", "x": 793, "y": 1164, "name": "Hyde Park", "line": "CR-Providence, CR-Stoughton, CR-Franklin, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-121", "x": 793, "y": 1269, "name": "Route 128", "line": "CR-Providence, CR-Stoughton", "order": "", "section": 13, "confidence": "review" }, { "id": "node-122", "x": 793, "y": 1308, "name": "Canton Junction", "line": "CR-Providence, CR-Stoughton", "order": "", "section": 13, "confidence": "review" }, { "id": "node-123", "x": 793, "y": 1357, "name": "Sharon", "line": "CR-Providence", "order": "", "section": 13, "confidence": "review" }, { "id": "node-124", "x": 793, "y": 1410, "name": "Mansfield", "line": "CR-Providence, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-125", "x": 793, "y": 1462, "name": "Attleboro", "line": "CR-Providence, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-126", "x": 793, "y": 1514, "name": "South Attleboro", "line": "CR-Providence, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-127", "x": 792, "y": 1566, "name": "Pawtucket/Central Falls", "line": "CR-Providence, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-128", "x": 792, "y": 1619, "name": "Pawtucket/Central Falls", "line": "CR-Providence, CR-Foxboro", "order": "", "section": 13, "confidence": "review" }, { "id": "node-129", "x": 792, "y": 1670, "name": "TF Green", "line": "CR-Providence", "order": "", "section": 13, "confidence": "review" }, { "id": "node-130", "x": 791, "y": 1723, "name": "Wickford Junction", "line": "CR-Providence", "order": "", "section": 13, "confidence": "review" }, { "id": "node-131", "x": 836, "y": 1358, "name": "Canton Center", "line": "CR-Stoughton", "order": "", "section": 13, "confidence": "review" }, { "id": "node-132", "x": 879, "y": 1402, "name": "Stoughton", "line": "CR-Stoughton", "order": "", "section": 13, "confidence": "review" }, { "id": "node-133", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-134", "x": 1166, "y": 946, "name": "South Station", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-135", "x": 1190, "y": 1116, "name": "JFK/UMass", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-136", "x": 1252, "y": 1180, "name": "Quincy Center", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-137", "x": 1305, "y": 1232, "name": "South Weymouth", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-138", "x": 1350, "y": 1278, "name": "Abington", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-139", "x": 1396, "y": 1324, "name": "Whitman", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-140", "x": 1445, "y": 1372, "name": "Hanson", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-141", "x": 1490, "y": 1418, "name": "Halifax", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-142", "x": 1505, "y": 1470, "name": "Kingston", "line": "CR-Kingston", "order": "", "section": 14, "confidence": "likely" }, { "id": "node-143", "x": 1466, "y": 1726, "name": "Hyannis", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-144", "x": 1415, "y": 1675, "name": "Bourne", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-145", "x": 1364, "y": 1624, "name": "Buzzards Bay", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-146", "x": 1312, "y": 1573, "name": "Wareham Village", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-147", "x": 1260, "y": 1520, "name": "Lakeville", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-148", "x": 1252, "y": 1330, "name": "Lakeville", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-149", "x": 1252, "y": 1180, "name": "Brockton", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-150", "x": 1166, "y": 816, "name": "Braintree", "line": "CapeFLYER", "order": "", "section": 15, "confidence": "review" }, { "id": "node-151", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-152", "x": 1166, "y": 946, "name": "South Station", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-153", "x": 1190, "y": 1116, "name": "JFK/UMass", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-154", "x": 1252, "y": 1180, "name": "Quincy Center", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-155", "x": 1328, "y": 1163, "name": "Weymouth Landing/ East Braintree", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-156", "x": 1415, "y": 1163, "name": "East Weymouth", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-157", "x": 1503, "y": 1163, "name": "West Hingham", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-158", "x": 1590, "y": 1163, "name": "Nantasket Junction", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-159", "x": 1656, "y": 1223, "name": "Cohasset", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-160", "x": 1656, "y": 1276, "name": "North Scituate", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-161", "x": 1656, "y": 1329, "name": "Greenbush", "line": "CR-Greenbush", "order": "", "section": 16, "confidence": "likely" }, { "id": "node-162", "x": 1166, "y": 816, "name": "South Station", "line": "CR-Worcester, CR-Needham, CR-Fairmount, CR-Franklin, CR-Foxboro, CR-Providence, CR-Stoughton, CR-Kingston, CR-Greenbush, CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-163", "x": 1166, "y": 946, "name": "JFK/UMass", "line": "CR-Kingston, CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-164", "x": 1190, "y": 1116, "name": "Quincy Center", "line": "CR-Greenbush, CR-Kingston, CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-165", "x": 1252, "y": 1180, "name": "Braintree", "line": "CR-Greenbush, CR-Kingston, CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-166", "x": 1252, "y": 1230, "name": "Holbrook/Randolph", "line": "CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-167", "x": 1252, "y": 1280, "name": "Montello", "line": "CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-168", "x": 1252, "y": 1330, "name": "Brockton", "line": "CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-169", "x": 1252, "y": 1381, "name": "Campello", "line": "CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-170", "x": 1252, "y": 1430, "name": "Bridgewater", "line": "CR-FallRiver, CR-NewBedford, CR-Middleborough, CapeFLYER", "order": "", "section": 17, "confidence": "review" }, { "id": "node-171", "x": 1235, "y": 1513, "name": "Middleborough", "line": "CR-FallRiver, CR-NewBedford, CR-Middleborough", "order": "", "section": 17, "confidence": "review" }, { "id": "node-172", "x": 1161, "y": 1541, "name": "East Taunton", "line": "CR-FallRiver, CR-NewBedford", "order": "", "section": 17, "confidence": "review" }, { "id": "node-173", "x": 1162, "y": 1638, "name": "Church Street", "line": "CR-NewBedford", "order": "", "section": 18, "confidence": "likely" }, { "id": "node-174", "x": 1162, "y": 1721, "name": "New Bedford", "line": "CR-NewBedford", "order": "", "section": 18, "confidence": "likely" }, { "id": "node-175", "x": 1100, "y": 1616, "name": "Freetown", "line": "CR-FallRiver", "order": "", "section": 19, "confidence": "likely" }, { "id": "node-176", "x": 1048, "y": 1669, "name": "Fall River Depot", "line": "CR-FallRiver", "order": "", "section": 19, "confidence": "likely" }, { "id": "node-177", "x": 890, "y": 188, "name": "Wilmington", "line": "CR-Lowell, CR-Haverhill", "order": "", "section": 20, "confidence": "review" }, { "id": "node-178", "x": 1125, "y": 161, "name": "Wilmington", "line": "CR-Haverhill", "order": "", "section": 20, "confidence": "review" }, { "id": "node-179", "x": 793, "y": 1230, "name": "Readville", "line": "CR-Fairmount, CR-Franklin, CR-Foxboro, CR-Providence, CR-Stoughton", "order": "", "section": 20, "confidence": "review" }, { "id": "node-180", "x": 822, "y": 1077, "name": "Forest Hills", "line": "CR-Providence, CR-Stoughton, CR-Needham, CR-Franklin, CR-Foxboro", "order": "", "section": 20, "confidence": "review" }], "tracks": [{ "id": "track-00", "name": "track-Fitchburg", "d": "M1095.5 667L1035 607H94", "width": "8", "lines": ["CR-Fitchburg"], "confidence": "likely" }, { "id": "track-01", "name": "track-Lowell", "d": "M1097 669L890.5 462V139.5L828.5 83.5", "width": "8", "lines": ["CR-Lowell", "CR-Haverhill"], "confidence": "likely" }, { "id": "track-02", "name": "track-Haverhill", "d": "M1096 672.5V590.5L1124.5 562V29.5", "width": "8", "lines": ["CR-Haverhill"], "confidence": "likely" }, { "id": "track-03", "name": "shared-Newburyport-Rockport", "d": "M1096 675V590.5L1222 464.5H1360.5L1505.5 317", "width": "8", "lines": ["CR-Newburyport", "CR-Rockport"], "confidence": "likely" }, { "id": "track-04", "name": "branch-Rockport", "d": "M1511 312L1798.5 25", "width": "8", "lines": ["CR-Rockport"], "confidence": "likely" }, { "id": "track-05", "name": "branch-Newburyport", "d": "M1505.5 310V24", "width": "8", "lines": ["CR-Newburyport"], "confidence": "likely" }, { "id": "track-06", "name": "track-Worcester", "d": "M1166 819V842.5H106", "width": "8", "lines": ["CR-Worcester"], "confidence": "likely" }, { "id": "track-07", "name": "track-Needham", "d": "M1166 821.5V843.5L1053.5 843L822 1076.5H271", "width": "8", "lines": ["CR-Needham"], "confidence": "likely" }, { "id": "track-08", "name": "track-Fairmount", "d": "M1167 820.5V855.5L792.5 1229", "width": "8", "lines": ["CR-Fairmount", "CR-Franklin", "CR-Foxboro", "CR-Providence", "CR-Stoughton", "CapeFLYER"], "confidence": "likely" }, { "id": "track-09", "name": "shared-Franklin-Foxboro", "d": "M1167 821.5V843H1053.5L793.5 1103.5V1228L469 1554", "width": "8", "lines": ["CR-Franklin", "CR-Foxboro"], "confidence": "likely" }, { "id": "track-10", "name": "branch-Foxboro", "d": "M565 1456L594 1484L627.5 1451", "width": "8", "lines": ["CR-Foxboro"], "confidence": "review" }, { "id": "track-11", "name": "connector-foxboro-mansfield", "d": "M792 1410V1393L777.5 1379H698L621 1457", "width": "5", "lines": ["CR-Foxboro"], "confidence": "review" }, { "id": "track-12", "name": "branch-Stoughton", "d": "M795.5 1313L803.5 1325L876.5 1399", "width": "8", "lines": ["CR-Stoughton"], "confidence": "review" }, { "id": "track-13", "name": "shared-Providence-Stoughton", "d": "M1166.5 822.5V842.5H1055L793.5 1103.5L791.5 1726", "width": "8", "lines": ["CR-Providence", "CR-Stoughton", "CR-Foxboro"], "confidence": "review" }, { "id": "track-14", "name": "track-Kingston", "d": "M1166.5 820V1094L1252 1180L1505.5 1432.27V1474", "width": "8", "lines": ["CR-Kingston"], "confidence": "likely" }, { "id": "track-15", "name": "track-CapeFLYER", "d": "M1166.5 820V1094L1252 1180V1512L1464.5 1723.5", "width": "5", "lines": ["CapeFLYER"], "confidence": "review" }, { "id": "track-16", "name": "track-Greenbush", "d": "M1166.5 823V1093L1234.5 1162.5H1655.5V1327", "width": "8", "lines": ["CR-Greenbush"], "confidence": "likely" }, { "id": "track-17", "name": "shared-SouthCoast", "d": "M1167 820.5V1094.5L1252.5 1180.5V1512.5H1161V1543", "width": "8", "lines": ["CR-FallRiver", "CR-NewBedford", "CR-Middleborough"], "confidence": "review" }, { "id": "track-18", "name": "branch-NewBedford", "d": "M1161.5 1547V1718", "width": "8", "lines": ["CR-NewBedford"], "confidence": "likely" }, { "id": "track-19", "name": "branch-FallRiver", "d": "M1161 1546.5V1556L1049 1667.5", "width": "8", "lines": ["CR-FallRiver"], "confidence": "likely" }, { "id": "track-20", "name": "connector-Wildcat", "d": "M1125 165L1121.5 174H892L888 187.5", "width": "6", "lines": ["CR-Haverhill"], "confidence": "review" }] }; const API = 'https://api-v3.mbta.com'; const KEY = '05bf661f10a144f0a0c54cad2c5df623'; const $ = id => document.getElementById(id); const ns = 'http://www.w3.org/2000/svg'; let timer, alerts = [], vehicleData = [], selectedId = null; const cache = new Map();
+        
+// v1.1: Predictions are compared with scheduled stop times for the SAME trip and stop sequence.
+// A missing prediction is not evidence that a train is on time.
+const predictionCache=new Map();const PRED_TTL=30000;
+function asMs(v){const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null}
+function delayBand(min){if(min===null||!Number.isFinite(min))return 'unknown';if(min>30)return 'critical';if(min>=15)return 'red';if(min>=9)return 'orange';if(min>=6)return 'yellow';return 'green'}
+function delayInfo(sch,pred,seq){
+  const candidate=sch.filter(s=>s.seq>=seq).sort((a,b)=>a.seq-b.seq).find(s=>{
+    const p=pred.find(p=>p.attributes?.stop_sequence===s.seq||p.relationships?.stop?.data?.id===s.id);
+    return p && (asMs(p.attributes.arrival_time)||asMs(p.attributes.departure_time)) && (asMs(s.arrival)||asMs(s.departure));
+  });
+  if(!candidate)return {minutes:null,band:'unknown',stop:null};
+  const p=pred.find(p=>p.attributes?.stop_sequence===candidate.seq||p.relationships?.stop?.data?.id===candidate.id);
+  const planned=asMs(candidate.arrival)||asMs(candidate.departure);
+  const actual=asMs(p.attributes?.arrival_time)||asMs(p.attributes?.departure_time);
+  if(planned===null||actual===null)return {minutes:null,band:'unknown',stop:null};
+  const minutes=Math.round((actual-planned)/60000);
+  return {minutes,band:delayBand(minutes),stop:candidate.name};
+}
+async function predictions(trip){
+ if(!trip)return [];
+ const old=predictionCache.get(trip),now=Date.now();if(old&&now-old.at<PRED_TTL)return old.data;
+ try{const d=await get('/predictions?filter[trip]='+encodeURIComponent(trip)+'&page[limit]=100');
+ const data=Array.isArray(d.data)?d.data:[];predictionCache.set(trip,{at:now,data});return data;
+ }catch(e){predictionCache.set(trip,{at:now,data:[]});return []}
+}
+function delayText(d){return d.minutes===null?'Not available':d.minutes<0?Math.abs(d.minutes)+' min early':d.minutes===0?'On time':d.minutes+' min late'}
+function setPopupRows(rows){const box=$('popupBody');box.replaceChildren();for(const [k,v] of rows){const row=document.createElement('div');row.className='kv';const key=document.createElement('div');key.className='key';key.textContent=k;const val=document.createElement('div');val.className='value';val.textContent=v??'Not reported';row.append(key,val);box.append(row)}}
+let popupRequest=0;
+async function tripAlerts(trip,routeId){if(!trip)return [];try{
+ const d=await get('/alerts?filter[trip]='+encodeURIComponent(trip)+'&page[limit]=100');return d.data||[];
+ }catch(e){return alerts.filter(a=>a.relationships?.informed_entity?.data?.some(x=>x.type==='trip'&&x.id===trip))}}
+
+        const alias = { 'CR-FallRiver': 'Fall River', 'CR-NewBedford': 'New Bedford', 'CR-Worcester': 'Framingham/Worcester', 'CR-Foxboro': 'Foxboro', 'CR-Providence': 'Providence', 'CR-Stoughton': 'Stoughton' };
+        function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '') }; function namesFor(route) { let s = route?.attributes?.long_name || route?.attributes?.short_name || route?.id || ''; return [s, ...Object.entries(alias).filter(([k, v]) => norm(s).includes(norm(v))).map(([k]) => k)].map(norm) }
+        async function get(path) { const u = API + path + (path.includes('?') ? '&' : '?') + 'api_key=' + KEY; const r = await fetch(u); if (!r.ok) throw Error('MBTA API ' + r.status); return r.json() }
+        function included(data, type, id) { return data.included?.find(x => x.type === type && x.id === id) }
+        function routeKeys(v, data) { const id = v.relationships?.route?.data?.id; const r = included(data, 'route', id); const names = namesFor(r || { id, attributes: { long_name: id } }); return [...new Set(MODEL.tracks.flatMap(t => t.lines).filter(k => names.some(n => n.includes(norm(k.replace(/^CR-/, ''))) || norm(k).includes(n))))] }
+        function closestOnPath(path, x, y) { const len = path.getTotalLength(); let best = { d: Infinity, l: 0 }; for (let i = 0; i <= 100; i++) { let l = len * i / 100, p = path.getPointAtLength(l), d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < best.d) best = { d, l } } return best }
+        function chooseTrack(keys, stops) { let ranked = MODEL.tracks.filter(t => t.lines.some(k => keys.includes(k))).map(t => { let p = $(t.id); if (!p) return null; let hits = stops.map(s => MODEL.stations.find(n => norm(n.name) === norm(s) && n.line.split(',').some(k => t.lines.includes(k.trim())))).filter(Boolean); let error = hits.reduce((a, n) => a + closestOnPath(p, n.x, n.y).d, 0); return { t, p, score: hits.length * 10000 - error / 10 } }).filter(Boolean).sort((a, b) => b.score - a.score); return ranked[0] || null }
+        async function schedule(trip) { if (!trip) return []; if (cache.has(trip)) return cache.get(trip); try { const d = await get('/schedules?filter[trip]=' + encodeURIComponent(trip) + '&include=stop&page[limit]=100'); const stops = d.data.map(s => ({ seq: s.attributes.stop_sequence, name: included(d, 'stop', s.relationships.stop.data.id)?.attributes?.name || '', id: s.relationships.stop.data.id, arrival:s.attributes.arrival_time,departure:s.attributes.departure_time })).sort((a, b) => a.seq - b.seq); cache.set(trip, stops); return stops } catch (e) { return [] } }
+        function position(v, sch, keys) { const seq = v.attributes.current_stop_sequence; let i = sch.findIndex(s => s.seq === seq); if (i < 0) i = sch.findIndex(s => s.id === v.relationships?.stop?.data?.id); if (i < 0) return null; const status = v.attributes.current_status; const a = sch[i], b = sch[Math.max(0, i - 1)]; const stopNames = [a.name, b.name]; const tr = chooseTrack(keys, stopNames); if (!tr) return null; const find = s => MODEL.stations.filter(n => norm(n.name) === norm(s) && n.line.split(',').some(k => keys.includes(k.trim()))).sort((x, y) => closestOnPath(tr.p, x.x, x.y).d - closestOnPath(tr.p, y.x, y.y).d)[0]; const current = find(a.name), previous = find(b.name); if (!current) return null; const L = tr.p.getTotalLength(), at = closestOnPath(tr.p, current.x, current.y).l, prev = previous ? closestOnPath(tr.p, previous.x, previous.y).l : at; let frac = status === 'STOPPED_AT' ? 1 : status === 'INCOMING_AT' ? 0.88 : status === 'IN_TRANSIT_TO' ? 0.5 : 1; let l = prev + (at - prev) * frac; l = Math.max(0, Math.min(L, l)); let p = tr.p.getPointAtLength(l), q = tr.p.getPointAtLength(Math.max(0, Math.min(L, l + (at >= prev ? 4 : -4)))); return { p, angle: Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI, status, at: a.name, from: b.name, track: tr.t.name, approx: true } }
+        function show(v,pos,sch,keys,delay){
+ const trip=v.relationships?.trip?.data?.id||'';
+ const a=v.attributes||{};const currentSeq=a.current_stop_sequence;
+ const index=sch.findIndex(s=>s.seq===currentSeq);
+ const prev=index>0?sch[index-1]:null;
+ const target=index>=0?sch[index]:null;
+ const next=index>=0?sch[index+1]:null;
+ $('popup').hidden=false;
+ const rows=[
+ ['Train',v._trainName||a.label||trip||v.id],
+ ['Vehicle ID',v.id],
+ ['Operating Status',({IN_TRANSIT_TO:'In transit',INCOMING_AT:'Approaching station',STOPPED_AT:'Stopped at station'})[a.current_status]||a.current_status||'Not reported'],
+ ['Previous Stop',prev?.name||pos?.from||'Not available'],
+ ['Next Stop',target?.name||pos?.at||'Not available'],
+ ['Delay',delay?.minutes==null?'Not available':delayText(delay)]
+ ];
+ setPopupRows(rows);$('detail').textContent=rows.map(([k,val])=>k+': '+val).join('\n');
+ const box=$('popupBody');const alertTitle=document.createElement('h3');alertTitle.textContent='Service alerts';box.append(alertTitle);
+ const alertBox=document.createElement('div');alertBox.textContent='Checking trip alerts…';box.append(alertBox);
+ const token=++popupRequest;
+ tripAlerts(trip,v.relationships?.route?.data?.id).then(list=>{
+  if(token!==popupRequest||selectedId!==v.id||$('popup').hidden)return;
+  alertBox.replaceChildren();if(!list.length){alertBox.textContent='No associated trip or line alerts reported.';return}
+  for(const alert of list){const e=document.createElement('div');e.className='alert';e.textContent=alert.attributes?.header||alert.attributes?.description||alert.id;alertBox.append(e)}
+ }).catch(()=>{if(token===popupRequest)alertBox.textContent='Alert information unavailable.'});
+}
+let updating=false;
+async function update(){
+ if(updating)return;updating=true;
+ try{
+ const d=await get('/vehicles?filter[route_type]=2&include=trip,route,stop&page[limit]=200');vehicleData=d.data||[];
+ const g=$('vehicles');const fragment=document.createDocumentFragment();let mapped=0,unmapped=0,delayAvailable=0;
+ // Bounded prediction calls. Cache 30 seconds, so the normal vehicle refresh is unchanged.
+ const items=[];
+ await Promise.all(vehicleData.map(async v=>{
+  const trip=v.relationships?.trip?.data?.id,keys=routeKeys(v,d),sch=await schedule(trip);
+  const pos=position(v,sch,keys);
+  if(!pos){unmapped++;return}
+  items.push({v,trip,keys,sch,pos});
+ }));
+ // Render first; prediction requests must never block the map.
+ const delays=new Map();
+ for(const item of items){
+  const {v,trip,keys,sch,pos}=item;const reportedAt=Date.parse(v.attributes?.updated_at||'');const unreliable=!trip||!v.attributes?.current_stop_sequence||!Number.isFinite(reportedAt)||(Date.now()-reportedAt>120000);const delay=delays.get(v.id)||{minutes:null,band:'unknown',stop:null};
+  if(delay.minutes!==null)delayAvailable++;mapped++;
+  const marker=document.createElementNS(ns,'g');marker.setAttribute('class','train delay-'+delay.band);
+  marker.setAttribute('transform',`translate(${pos.p.x} ${pos.p.y})`);
+  marker.setAttribute('tabindex','0');marker.setAttribute('role','button');
+  marker.setAttribute('aria-label',`Train ${v.attributes?.label||trip||v.id}, ${delayText(delay)}. Open trip details`);
+  const hit=document.createElementNS(ns,'circle');hit.setAttribute('class','train-hit');hit.setAttribute('r','15');marker.append(hit);
+  const body=document.createElementNS(ns,'rect');body.setAttribute('class','train-body');
+  body.setAttribute('x','-12');body.setAttribute('y','-6.5');body.setAttribute('width','24');body.setAttribute('height','13');body.setAttribute('rx','5');marker.append(body);
+  const arrow=document.createElementNS(ns,'polygon');arrow.setAttribute('class','train-arrow');
+  arrow.setAttribute('points','12,-3 18,0 12,3');arrow.setAttribute('transform',`rotate(${pos.angle})`);marker.append(arrow);
+  const txt=document.createElementNS(ns,'text');txt.setAttribute('class','train-number');txt.setAttribute('text-anchor','middle');txt.setAttribute('dy','3');
+  const tripName=included(d,'trip',trip)?.attributes?.name||v.attributes?.label||'T';
+  txt.textContent=unreliable?'?'+String(tripName).split(' ')[0].slice(0,4):String(tripName).split(' ')[0].slice(0,5);marker.append(txt);v._trainName=tripName;
+  const title=document.createElementNS(ns,'title');title.textContent=`${tripName} · ${delayText(delay)}`;marker.append(title);
+  const select=e=>{e.stopPropagation();selectedId=v.id;show(v,pos,sch,keys,delay)};
+  marker.addEventListener('pointerdown',e=>e.stopPropagation());
+  marker.addEventListener('click',select);
+  marker.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(e)}});
+  fragment.append(marker);
+  // Nonblocking enrichment: keep marker visible even if prediction API fails.
+  (unreliable?Promise.resolve(null):predictions(trip)).then(pr=>{
+   if(!marker.isConnected||unreliable)return;
+   const info=delayInfo(sch,pr,v.attributes?.current_stop_sequence??0);
+   marker.setAttribute('class','train delay-'+info.band);
+   marker.setAttribute('aria-label',`Train ${v.attributes?.label||trip||v.id}, ${delayText(info)}. Open trip details`);
+   delay.minutes=info.minutes;delay.band=info.band;delay.stop=info.stop;
+  }).catch(()=>{});
+  if(selectedId===v.id && !$('popup').hidden){const open=$('popupBody');if(open){const rows=open.querySelectorAll('.kv');for(const row of rows){if(row.querySelector('.key')?.textContent==='Delay')row.querySelector('.value').textContent=delayText(delay)}}}
+ }
+ g.replaceChildren(fragment);
+ $('status').textContent=`${mapped} mapped / ${vehicleData.length} vehicles`;
+ $('diag').textContent=`Mapped ${mapped}; unmapped ${unmapped}. Schedule/prediction comparison available for ${delayAvailable} mapped trains. Gray means no usable prediction. Positioning remains station-relative and illustrative.`;
+ }catch(e){$('status').textContent='API error';$('diag').textContent=e.message}
+ finally{updating=false}
+}
+        async function init() { try { const a = await get('/alerts?filter[activity]=BOARD,EXIT,RIDE&filter[route_type]=2&page[limit]=100'); alerts = a.data } catch (e) { $('diag').textContent = 'Alerts unavailable: ' + e.message } await update(); timer = setInterval(update, +$('interval').value) } $('interval').onchange = () => { clearInterval(timer); timer = setInterval(update, +$('interval').value) };
+        function dismissPopup(){if(!$('popup').hidden){$('popup').hidden=true;selectedId=null;popupRequest++}}
+        document.addEventListener('pointerdown',e=>{if(!$('popup').hidden&&!e.target.closest('#popup')&&!e.target.closest('.train'))dismissPopup()});
+        document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissPopup()});
+        $('closePopup').onclick = dismissPopup; const svg = $('map'); let vb = [0, 0, 1876, 1737], drag = null; function view() { svg.setAttribute('viewBox', vb.join(' ')) } function zoom(f) { let [x, y, w, h] = vb; vb = [x + w * (1 - f) / 2, y + h * (1 - f) / 2, w * f, h * f]; view() } $('fit').onclick = () => { vb = [0, 0, 1876, 1737]; view() }; $('plus').onclick = () => zoom(.8); $('minus').onclick = () => zoom(1.25); svg.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.13 : .88) }, { passive: false }); svg.addEventListener('pointerdown', e => { if(e.target.closest?.('.train'))return; drag = { x: e.clientX, y: e.clientY, old: [...vb] }; svg.setPointerCapture(e.pointerId) }); svg.addEventListener('pointermove', e => { if (!drag) return; const r = svg.getBoundingClientRect(); vb[0] = drag.old[0] - (e.clientX - drag.x) * vb[2] / r.width; vb[1] = drag.old[1] - (e.clientY - drag.y) * vb[3] / r.height; view() }); svg.addEventListener('pointerup', () => drag = null); init();
+    </script>
+</body>
+
+</html>
