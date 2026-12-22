@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>MBTA Commuter Rail Live Schematic v1.1.4</title>
+    <title>MBTA Commuter Rail Live Schematic v1.1.6</title>
     <style>
         * {
             box-sizing: border-box
@@ -182,6 +182,13 @@
 @media(prefers-reduced-motion:reduce){.train.delay-critical .train-body{animation:none;fill:#101820;stroke:#e64c4c;stroke-width:2}}
 #popup{z-index:30} #popupBody{overflow-wrap:anywhere} #popupBody .kv{display:grid;grid-template-columns:115px minmax(0,1fr);gap:6px;padding:5px 0;border-bottom:1px solid #e9edf3} #popupBody .key{font-weight:650;color:#506079} #popupBody .value{color:#19283d} #popupBody .alert{margin:8px 0;padding:9px;border-left:3px solid #e49c25;background:#fff8e8}
 #delayLegend{font-size:11px;color:#e7edf8;display:flex;align-items:center;gap:6px;flex-wrap:wrap}#delayLegend .swatch{width:9px;height:9px;border-radius:50%;display:inline-block}
+
+/* v1.1.6: facility alerts belong to station markers, not trains. */
+#stations circle { cursor:pointer; pointer-events:all; }
+#stations circle:focus-visible { stroke:#172334; stroke-width:3; outline:none; }
+#stations circle.station-facility-alert { fill:#f3982d; stroke:#9b4b08; stroke-width:2.5; }
+#stations circle.station-facility-alert:hover { fill:#ffb454; }
+#stations circle.station-facility-alert:focus-visible { stroke:#172334; stroke-width:3.5; }
 </style>
 </head>
 
@@ -856,11 +863,26 @@ async function predictions(trip){
 function delayText(d){return d.minutes===null?'Not available':d.minutes<0?Math.abs(d.minutes)+' min early':d.minutes===0?'On time':d.minutes+' min late'}
 function setPopupRows(rows){const box=$('popupBody');box.replaceChildren();for(const [k,v] of rows){const row=document.createElement('div');row.className='kv';const key=document.createElement('div');key.className='key';key.textContent=k;const val=document.createElement('div');val.className='value';val.textContent=v??'Not reported';row.append(key,val);box.append(row)}}
 let popupRequest=0;
-async function tripAlerts(trip,routeId){if(!trip)return [];try{
- const d=await get('/alerts?filter[trip]='+encodeURIComponent(trip)+'&page[limit]=100');return d.data||[];
- }catch(e){return alerts.filter(a=>a.relationships?.informed_entity?.data?.some(x=>x.type==='trip'&&x.id===trip))}}
+const FACILITY_EFFECTS=new Set(['FACILITY_ISSUE','ELEVATOR_CLOSURE','ESCALATOR_CLOSURE','ELEVATOR_CLOSED','ESCALATOR_CLOSED']);
+function alertEntities(a){return a.attributes?.informed_entity || a.relationships?.informed_entity?.data || []}
+function isFacilityAlert(a){return FACILITY_EFFECTS.has(String(a.attributes?.effect||'').toUpperCase())}
+function isServiceAlert(a,trip,routeId){
+ if(isFacilityAlert(a))return false;
+ const entities=alertEntities(a);
+ return entities.some(e=>(e.trip===trip||e.type==='trip'&&e.id===trip||e.route===routeId||e.type==='route'&&e.id===routeId) && !e.stop);
+}
+async function tripAlerts(trip,routeId){
+ if(!trip&&!routeId)return [];
+ // Only alerts explicitly targeting the trip or its published route; exclude facilities.
+ const local=alerts.filter(a=>isServiceAlert(a,trip,routeId));
+ if(!trip)return local;
+ try{
+  const d=await get('/alerts?filter[trip]='+encodeURIComponent(trip)+'&page[limit]=100');
+  return [...new Map([...local,...(d.data||[]).filter(a=>isServiceAlert(a,trip,routeId))].map(a=>[a.id,a])).values()];
+ }catch(e){return local}
+}
 
-        const alias = { 'CR-FallRiver': 'Fall River', 'CR-NewBedford': 'New Bedford', 'CR-Worcester': 'Framingham/Worcester', 'CR-Foxboro': 'Foxboro', 'CR-Providence': 'Providence', 'CR-Stoughton': 'Stoughton' };
+const alias = { 'CR-FallRiver': 'Fall River', 'CR-NewBedford': 'New Bedford', 'CR-Worcester': 'Framingham/Worcester', 'CR-Foxboro': 'Foxboro', 'CR-Providence': 'Providence', 'CR-Stoughton': 'Stoughton' };
         function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '') }; function namesFor(route) { let s = route?.attributes?.long_name || route?.attributes?.short_name || route?.id || ''; return [s, ...Object.entries(alias).filter(([k, v]) => norm(s).includes(norm(v))).map(([k]) => k)].map(norm) }
         async function get(path) { const u = API + path + (path.includes('?') ? '&' : '?') + 'api_key=' + KEY; const r = await fetch(u); if (!r.ok) throw Error('MBTA API ' + r.status); return r.json() }
         function included(data, type, id) { return data.included?.find(x => x.type === type && x.id === id) }
@@ -928,7 +950,7 @@ async function update(){
   const tripName=included(d,'trip',trip)?.attributes?.name||v.attributes?.label||'T';
   txt.textContent=unreliable?'?'+String(tripName).split(' ')[0].slice(0,4):String(tripName).split(' ')[0].slice(0,5);marker.append(txt);v._trainName=tripName;
   const title=document.createElementNS(ns,'title');title.textContent=`${tripName} · ${delayText(delay)}`;marker.append(title);
-  const select=e=>{e.stopPropagation();selectedId=v.id;show(v,pos,sch,keys,delay)};
+  const select=e=>{e.stopPropagation();selectedStation=null;selectedId=v.id;$('popup').setAttribute('aria-label','Train details');$('popup').querySelector('h2').textContent='Train details';show(v,pos,sch,keys,delay)};
   marker.addEventListener('pointerdown',e=>e.stopPropagation());
   marker.addEventListener('click',select);
   marker.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(e)}});
@@ -949,9 +971,86 @@ async function update(){
  }catch(e){$('status').textContent='API error';$('diag').textContent=e.message}
  finally{updating=false}
 }
-        async function init() { try { const a = await get('/alerts?filter[activity]=BOARD,EXIT,RIDE&filter[route_type]=2&page[limit]=100'); alerts = a.data } catch (e) { $('diag').textContent = 'Alerts unavailable: ' + e.message } await update(); timer = setInterval(update, 5000) } $('interval').onchange = () => { clearInterval(timer); timer = setInterval(update, 5000) };
-        function dismissPopup(){if(!$('popup').hidden){$('popup').hidden=true;selectedId=null;popupRequest++}}
-        document.addEventListener('pointerdown',e=>{if(!$('popup').hidden&&!e.target.closest('#popup')&&!e.target.closest('.train'))dismissPopup()});
+        // Station facility alerts: resolve stop IDs through MBTA /stops, not by route membership.
+let facilityAlerts=[],stationStops=new Map(),facilityTimer=null,selectedStation=null;
+const stationCircles=[...document.querySelectorAll('#stations circle')];
+function stationAlertList(station){
+ const ids=stationStops.get(norm(station.name))||new Set();
+ return facilityAlerts.filter(a=>alertEntities(a).some(e=>{
+  const stopId=e.stop||(e.type==='stop'?e.id:null);
+  return stopId&&ids.has(String(stopId));
+ }));
+}
+function showStation(station){
+ selectedStation=station.name;selectedId=null;
+ const token=++popupRequest;
+ $('popup').hidden=false;
+ $('popup').setAttribute('aria-label','Station details');
+ $('popup').querySelector('h2').textContent='Station details';
+ setPopupRows([['Station',station.name]]);
+ const box=$('popupBody');
+ const title=document.createElement('h3');title.textContent='Facility alerts';box.append(title);
+ const message=document.createElement('div');box.append(message);
+ const list=stationAlertList(station);
+ if(!list.length){message.textContent='No active facility alerts reported for this station.';return}
+ for(const alert of list){
+  const e=document.createElement('div');e.className='alert';
+  e.textContent=alert.attributes?.header||alert.attributes?.description||'Facility alert';box.append(e);
+ }
+}
+function setupStationClicks(){
+ stationCircles.forEach((circle,i)=>{
+  const station=MODEL.stations[i];if(!station)return;
+  circle.setAttribute('tabindex','0');circle.setAttribute('role','button');
+  circle.setAttribute('aria-label',station.name+', station details');
+  const select=e=>{e.stopPropagation();showStation(station)};
+  circle.addEventListener('pointerdown',e=>e.stopPropagation());
+  circle.addEventListener('click',select);
+  circle.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(e)}});
+ });
+}
+function paintFacilityMarkers(){
+ stationCircles.forEach((circle,i)=>{
+  const station=MODEL.stations[i];if(!station)return;
+  const count=stationAlertList(station).length;
+  circle.classList.toggle('station-facility-alert',count>0);
+  circle.setAttribute('aria-label',station.name+(count?', '+count+' facility alert'+(count===1?'':'s'):'')+', station details');
+ });
+ if(selectedStation&&!$('popup').hidden){
+  const station=MODEL.stations.find(s=>s.name===selectedStation);
+  if(station)showStation(station);
+ }
+}
+async function loadStationStopIds(){
+ // All stops, including child platforms: parent_station maps platform alerts to a station.
+ let url='/stops?filter[route_type]=2&page[limit]=500',pages=0;
+ try{
+  while(url&&pages++<10){
+   const d=await get(url);for(const stop of d.data||[]){
+    const name=norm(stop.attributes?.name),id=stop.id;
+    if(name){if(!stationStops.has(name))stationStops.set(name,new Set());stationStops.get(name).add(id)}
+   }
+   // next is an absolute MBTA API URL; convert to path for existing get() helper.
+   const next=d.links?.next;url=next?new URL(next,API).pathname+new URL(next,API).search:null;
+  }
+ }catch(e){console.warn('Station stop lookup unavailable',e)}
+ // Platform stop IDs can differ from station IDs; resolve parents where returned.
+}
+async function refreshFacilityAlerts(){
+ try{
+  let url='/alerts?page[limit]=500',pages=0,found=[];
+  while(url&&pages++<8){
+   const d=await get(url);found.push(...(d.data||[]).filter(isFacilityAlert));
+   const next=d.links?.next;url=next?new URL(next,API).pathname+new URL(next,API).search:null;
+  }
+  facilityAlerts=found;
+  paintFacilityMarkers();
+ }catch(e){console.warn('Facility alerts unavailable',e)}
+}
+setupStationClicks();
+async function init() { loadStationStopIds().then(refreshFacilityAlerts); facilityTimer=setInterval(refreshFacilityAlerts,60000); try { const a = await get('/alerts?filter[activity]=BOARD,EXIT,RIDE&filter[route_type]=2&page[limit]=100'); alerts = a.data } catch (e) { $('diag').textContent = 'Alerts unavailable: ' + e.message } await update(); timer = setInterval(update, 5000) } $('interval').onchange = () => { clearInterval(timer); timer = setInterval(update, 5000) };
+        function dismissPopup(){if(!$('popup').hidden){$('popup').hidden=true;selectedId=null;selectedStation=null;popupRequest++}}
+        document.addEventListener('pointerdown',e=>{if(!$('popup').hidden&&!e.target.closest('#popup')&&!e.target.closest('.train')&&!e.target.closest('#stations circle'))dismissPopup()});
         document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissPopup()});
         $('closePopup').onclick = dismissPopup; const svg=$('map');
  const FULL=[0,0,1876,1737], vb=[...FULL], pointers=new Map();
@@ -986,7 +1085,7 @@ async function update(){
    gesture={type:'pinch',distance:Math.hypot(a.x-b.x,a.y-b.y)||1,mid,anchor:svgPoint(mid.x,mid.y),vb:[...vb]};
  }
  svg.addEventListener('pointerdown',e=>{
-   if(e.target.closest?.('.train'))return;
+   if(e.target.closest?.('.train')||e.target.closest?.('#stations circle'))return;
    if(e.pointerType==='mouse'&&e.button!==0)return;
    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
    try{svg.setPointerCapture(e.pointerId)}catch{}
@@ -1017,7 +1116,7 @@ async function update(){
  svg.addEventListener('pointerup',endPointer);
  svg.addEventListener('pointercancel',endPointer);
  svg.addEventListener('lostpointercapture',endPointer);
- svg.addEventListener('dblclick',e=>{if(e.target.closest?.('.train'))return;e.preventDefault();zoomAt(.65,e.clientX,e.clientY)});
+ svg.addEventListener('dblclick',e=>{if(e.target.closest?.('.train')||e.target.closest?.('#stations circle'))return;e.preventDefault();zoomAt(.65,e.clientX,e.clientY)});
  init();
     </script>
 </body>
