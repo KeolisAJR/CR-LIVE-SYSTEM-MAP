@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>MBTA Commuter Rail Live Schematic v1.1.6</title>
+    <title>MBTA Commuter Rail Live Schematic v1.1.8</title>
     <style>
         * {
             box-sizing: border-box
@@ -189,6 +189,13 @@
 #stations circle.station-facility-alert { fill:#f3982d; stroke:#9b4b08; stroke-width:2.5; }
 #stations circle.station-facility-alert:hover { fill:#ffb454; }
 #stations circle.station-facility-alert:focus-visible { stroke:#172334; stroke-width:3.5; }
+
+#stations circle.station-alert-shuttle {fill:#2388e8;stroke:#0754a3;stroke-width:2.5}
+#stations circle.station-alert-yellow {fill:#f4d34e;stroke:#a87b0d;stroke-width:2.5}
+#stations circle.station-alert-closure {fill:#e64c4c;stroke:#9d2525;stroke-width:2.5}
+#stations circle.station-alert-multi {animation:station-alert-cycle 3s steps(1,end) infinite;stroke:#172334;stroke-width:2.5}
+@keyframes station-alert-cycle {0%,24.99%{fill:var(--alert-a)}25%,49.99%{fill:var(--alert-b)}50%,74.99%{fill:var(--alert-c)}75%,100%{fill:var(--alert-d)}}
+@media(prefers-reduced-motion:reduce){#stations circle.station-alert-multi{animation:none;fill:var(--alert-a);stroke-width:3}}
 </style>
 </head>
 
@@ -837,7 +844,7 @@
         
 // v1.1: Predictions are compared with scheduled stop times for the SAME trip and stop sequence.
 // A missing prediction is not evidence that a train is on time.
-const predictionCache=new Map();const PRED_TTL=30000;
+const predictionCache=new Map();const lastDelays=new Map();const PRED_TTL=30000;
 function asMs(v){const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null}
 function delayBand(min){if(min===null||!Number.isFinite(min))return 'unknown';if(min>30)return 'critical';if(min>=15)return 'red';if(min>=9)return 'orange';if(min>=6)return 'yellow';return 'green'}
 function delayInfo(sch,pred,seq){
@@ -902,11 +909,12 @@ const alias = { 'CR-FallRiver': 'Fall River', 'CR-NewBedford': 'New Bedford', 'C
  const rows=[
  ['Train',v._trainName||a.label||trip||v.id],
  ['Destination',sch.length ? (sch[sch.length-1].name || 'Not available') : 'Not available'],
- ['Vehicle ID',v.id],
+ ['Vehicle ID',v._noLive?'Not reporting':v.id],
  ['Operating Status',({IN_TRANSIT_TO:'In transit',INCOMING_AT:'Approaching station',STOPPED_AT:'Stopped at station'})[a.current_status]||a.current_status||'Not reported'],
  ['Previous Stop',prev?.name||pos?.from||'Not available'],
  ['Next Stop',target?.name||pos?.at||'Not available'],
- ['Delay',delay?.minutes==null?'Not available':delayText(delay)]
+ ['Delay',delay?.minutes==null?'Not available':delayText(delay)],
+ ...(v._noLive?[['Location data','No reliable live vehicle location is reported. Marker position is estimated from the published schedule, not a confirmed train location.']]:[])
  ];
  setPopupRows(rows);$('detail').textContent=rows.map(([k,val])=>k+': '+val).join('\n');
  const box=$('popupBody');const alertTitle=document.createElement('h3');alertTitle.textContent='Service alerts';box.append(alertTitle);
@@ -919,59 +927,116 @@ const alias = { 'CR-FallRiver': 'Fall River', 'CR-NewBedford': 'New Bedford', 'C
  }).catch(()=>{if(token===popupRequest)alertBox.textContent='Alert information unavailable.'});
 }
 let updating=false;
+const fallbackCache={at:0,trips:[],loading:null};
+const CR_ROUTES=['CR-Fitchburg','CR-Lowell','CR-Haverhill','CR-Newburyport','CR-Rockport','CR-Worcester','CR-Needham','CR-Fairmount','CR-Franklin','CR-Foxboro','CR-Providence','CR-Stoughton','CR-Kingston','CR-Greenbush','CR-FallRiver','CR-NewBedford','CR-Middleborough'];
+function routeKeysForId(id){
+ const n=norm(id);return [...new Set(MODEL.tracks.flatMap(t=>t.lines))].filter(k=>norm(k)===n||norm(k.replace(/^CR-/,''))===n||n.includes(norm(k.replace(/^CR-/,''))));
+}
+function scheduleTime(s){return asMs(s.departure)||asMs(s.arrival)}
+function fallbackPosition(sch,keys,now){
+ if(!sch.length||!keys.length)return null;
+ let idx=sch.findIndex(x=>scheduleTime(x)!=null&&scheduleTime(x)>=now);
+ if(idx<0)idx=sch.length-1;
+ const current=sch[idx],previous=sch[Math.max(0,idx-1)];
+ const tr=chooseTrack(keys,[current.name,previous.name]);if(!tr)return null;
+ const candidates=MODEL.stations.filter(n=>norm(n.name)===norm(current.name)&&n.line.split(',').some(k=>keys.includes(k.trim())));
+ const station=candidates.sort((a,b)=>closestOnPath(tr.p,a.x,a.y).d-closestOnPath(tr.p,b.x,b.y).d)[0];
+ if(!station)return null;
+ // Only anchor to a known station. Do not pretend the train's position is confirmed.
+ const l=closestOnPath(tr.p,station.x,station.y).l,p=tr.p.getPointAtLength(l);
+ return {p,angle:0,status:'UNCONFIRMED',at:current.name,from:previous.name,track:tr.t.name,approx:true};
+}
+async function scheduledFallbackTrips(){
+ if(Date.now()-fallbackCache.at<60000)return fallbackCache.trips;
+ const now=new Date(),date=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+ const fmt=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
+ const start=new Date(now.getTime()-20*60000),finish=new Date(now.getTime()+100*60000);
+ const min=fmt.format(start),max=fmt.format(finish);
+ const groups=await Promise.allSettled(CR_ROUTES.map(async route=>{
+  // Schedules are authoritative for planned service, not for a vehicle's physical position.
+  let path='/schedules?filter[route]='+encodeURIComponent(route)+'&filter[date]='+date+'&filter[min_time]='+encodeURIComponent(min)+'&filter[max_time]='+encodeURIComponent(max)+'&include=stop,trip&page[limit]=500';
+  const grouped=new Map();let page=0;
+  while(path&&page++<6){
+   const d=await get(path);
+   for(const x of d.data||[]){
+    const id=x.relationships?.trip?.data?.id;if(!id)continue;
+    if(!grouped.has(id))grouped.set(id,{id,route,sch:[],tripName:included(d,'trip',id)?.attributes?.name||id});
+    const stopId=x.relationships?.stop?.data?.id;
+    grouped.get(id).sch.push({seq:x.attributes.stop_sequence,id:stopId,name:included(d,'stop',stopId)?.attributes?.name||'',arrival:x.attributes.arrival_time,departure:x.attributes.departure_time});
+   }
+   const next=d.links?.next;path=next?new URL(next,API).pathname+new URL(next,API).search:null;
+  }
+  return [...grouped.values()].map(t=>({...t,sch:t.sch.sort((a,b)=>a.seq-b.seq)}));
+ }));
+ const trips=[...new Map(groups.filter(x=>x.status==='fulfilled').flatMap(x=>x.value).map(t=>[t.id,t])).values()];
+ fallbackCache.at=Date.now();if(trips.length)fallbackCache.trips=trips
+ return trips.length?trips:fallbackCache.trips;
+}
+function updatePopupDelay(id,info){
+ if(selectedId!==id||$('popup').hidden||selectedStation)return;
+ for(const row of $('popupBody').querySelectorAll('.kv')){
+  if(row.querySelector('.key')?.textContent==='Delay')row.querySelector('.value').textContent=delayText(info);
+ }
+}
 async function update(){
  if(updating)return;updating=true;
  try{
- const d=await get('/vehicles?filter[route_type]=2&include=trip,route,stop&page[limit]=200');vehicleData=d.data||[];
- const g=$('vehicles');const fragment=document.createDocumentFragment();let mapped=0,unmapped=0,delayAvailable=0;
- // Bounded prediction calls. Cache 30 seconds, so the normal vehicle refresh is unchanged.
- const items=[];
- await Promise.all(vehicleData.map(async v=>{
-  const trip=v.relationships?.trip?.data?.id,keys=routeKeys(v,d),sch=await schedule(trip);
-  const pos=position(v,sch,keys);
-  if(!pos){unmapped++;return}
-  items.push({v,trip,keys,sch,pos});
- }));
- // Render first; prediction requests must never block the map.
- const delays=new Map();
- for(const item of items){
-  const {v,trip,keys,sch,pos}=item;const reportedAt=Date.parse(v.attributes?.updated_at||'');const unreliable=!trip||!v.attributes?.current_stop_sequence||!Number.isFinite(reportedAt)||(Date.now()-reportedAt>120000);const delay=delays.get(v.id)||{minutes:null,band:'unknown',stop:null};
-  if(delay.minutes!==null)delayAvailable++;mapped++;
-  const marker=document.createElementNS(ns,'g');marker.setAttribute('class','train delay-'+delay.band);
-  marker.setAttribute('transform',`translate(${pos.p.x} ${pos.p.y})`);
-  marker.setAttribute('tabindex','0');marker.setAttribute('role','button');
-  marker.setAttribute('aria-label',`Train ${v.attributes?.label||trip||v.id}, ${delayText(delay)}. Open trip details`);
-  const hit=document.createElementNS(ns,'circle');hit.setAttribute('class','train-hit');hit.setAttribute('r','15');marker.append(hit);
-  const body=document.createElementNS(ns,'rect');body.setAttribute('class','train-body');
-  body.setAttribute('x','-12');body.setAttribute('y','-6.5');body.setAttribute('width','24');body.setAttribute('height','13');body.setAttribute('rx','5');marker.append(body);
-  const arrow=document.createElementNS(ns,'polygon');arrow.setAttribute('class','train-arrow');
-  arrow.setAttribute('points','12,-3 18,0 12,3');arrow.setAttribute('transform',`rotate(${pos.angle})`);marker.append(arrow);
-  const txt=document.createElementNS(ns,'text');txt.setAttribute('class','train-number');txt.setAttribute('text-anchor','middle');txt.setAttribute('dy','3');
-  const tripName=included(d,'trip',trip)?.attributes?.name||v.attributes?.label||'T';
-  txt.textContent=unreliable?'?'+String(tripName).split(' ')[0].slice(0,4):String(tripName).split(' ')[0].slice(0,5);marker.append(txt);v._trainName=tripName;
-  const title=document.createElementNS(ns,'title');title.textContent=`${tripName} · ${delayText(delay)}`;marker.append(title);
-  const select=e=>{e.stopPropagation();selectedStation=null;selectedId=v.id;$('popup').setAttribute('aria-label','Train details');$('popup').querySelector('h2').textContent='Train details';show(v,pos,sch,keys,delay)};
-  marker.addEventListener('pointerdown',e=>e.stopPropagation());
-  marker.addEventListener('click',select);
-  marker.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(e)}});
-  fragment.append(marker);
-  // Nonblocking enrichment: keep marker visible even if prediction API fails.
-  (unreliable?Promise.resolve(null):predictions(trip)).then(pr=>{
-   if(!marker.isConnected||unreliable)return;
-   const info=delayInfo(sch,pr,v.attributes?.current_stop_sequence??0);
-   marker.setAttribute('class','train delay-'+info.band);
-   marker.setAttribute('aria-label',`Train ${v.attributes?.label||trip||v.id}, ${delayText(info)}. Open trip details`);
-   delay.minutes=info.minutes;delay.band=info.band;delay.stop=info.stop;
-  }).catch(()=>{});
-  if(selectedId===v.id && !$('popup').hidden){const open=$('popupBody');if(open){const rows=open.querySelectorAll('.kv');for(const row of rows){if(row.querySelector('.key')?.textContent==='Delay')row.querySelector('.value').textContent=delayText(delay)}}}
- }
- g.replaceChildren(fragment);
- $('status').textContent=`${mapped} mapped / ${vehicleData.length} vehicles`;
- $('diag').textContent=`Mapped ${mapped}; unmapped ${unmapped}. Schedule/prediction comparison available for ${delayAvailable} mapped trains. Gray means no usable prediction. Positioning remains station-relative and illustrative.`;
+  const d=await get('/vehicles?filter[route_type]=2&include=trip,route,stop&page[limit]=200');vehicleData=d.data||[];
+  const g=$('vehicles'),fragment=document.createDocumentFragment(),items=[];
+  await Promise.all(vehicleData.map(async v=>{
+   const trip=v.relationships?.trip?.data?.id,keys=routeKeys(v,d),sch=await schedule(trip),pos=position(v,sch,keys);
+   if(pos)items.push({v,trip,keys,sch,pos,noLive:false});
+  }));
+  const activeIds=new Set(vehicleData.map(v=>v.relationships?.trip?.data?.id).filter(Boolean));
+  // Missing API vehicle reports are not silently dropped. Draw a '?' at the nearest scheduled stop.
+  const scheduled=fallbackCache.trips;
+  if(!fallbackCache.loading&&Date.now()-fallbackCache.at>=60000){fallbackCache.loading=scheduledFallbackTrips().catch(e=>{console.warn('Schedule lookup',e);fallbackCache.at=Date.now();return []}).finally(()=>{fallbackCache.loading=null})}
+  const now=Date.now();
+  for(const t of scheduled){
+   if(activeIds.has(t.id))continue;
+   const sch=cache.get(t.id)||t.sch,keys=routeKeysForId(t.route);
+   const first=scheduleTime(sch[0]),last=scheduleTime(sch[sch.length-1]);
+   if(!first||!last||now<first-10*60000||now>last+10*60000)continue;
+   const pos=fallbackPosition(sch,keys,now);if(!pos)continue;
+   const v={id:'scheduled-'+t.id,attributes:{label:t.tripName,current_status:'NO_LIVE_LOCATION'},relationships:{trip:{data:{id:t.id}},route:{data:{id:t.route}}},_trainName:t.tripName,_noLive:true};
+   items.push({v,trip:t.id,keys,sch,pos,noLive:true});
+  }
+  for(const item of items){
+   const {v,trip,keys,sch,pos}=item;
+   const reportedAt=asMs(v.attributes?.updated_at);
+   const unreliable=item.noLive||!trip||!v.attributes?.current_stop_sequence||!reportedAt||Date.now()-reportedAt>120000;
+   v._noLive=unreliable;
+   const delay=unreliable?{minutes:null,band:'unknown'}:(lastDelays.get(trip)||{minutes:null,band:'unknown'});
+   const marker=document.createElementNS(ns,'g');marker.setAttribute('class','train delay-'+(unreliable?'unknown':delay.band));
+   marker.setAttribute('transform',`translate(${pos.p.x} ${pos.p.y})`);
+   marker.setAttribute('tabindex','0');marker.setAttribute('role','button');
+   const hit=document.createElementNS(ns,'circle');hit.setAttribute('class','train-hit');hit.setAttribute('r','15');marker.append(hit);
+   const body=document.createElementNS(ns,'rect');body.setAttribute('class','train-body');body.setAttribute('x','-12');body.setAttribute('y','-6.5');body.setAttribute('width','24');body.setAttribute('height','13');body.setAttribute('rx','5');marker.append(body);
+   const arrow=document.createElementNS(ns,'polygon');arrow.setAttribute('class','train-arrow');arrow.setAttribute('points','12,-3 18,0 12,3');arrow.setAttribute('transform',`rotate(${pos.angle})`);marker.append(arrow);
+   const txt=document.createElementNS(ns,'text');txt.setAttribute('class','train-number');txt.setAttribute('text-anchor','middle');txt.setAttribute('dy','3');
+   const tripName=v._trainName||included(d,'trip',trip)?.attributes?.name||v.attributes?.label||trip||'T';
+   txt.textContent=unreliable?'?'+String(tripName).split(' ')[0].slice(0,4):String(tripName).split(' ')[0].slice(0,5);marker.append(txt);v._trainName=tripName;
+   const title=document.createElementNS(ns,'title');title.textContent=tripName+(unreliable?' - no reliable live location':' - '+delayText(delay));marker.append(title);
+   marker.setAttribute('aria-label',title.textContent+'. Open trip details');
+   const select=e=>{e.stopPropagation();selectedStation=null;selectedId=v.id;$('popup').setAttribute('aria-label','Train details');$('popup').querySelector('h2').textContent='Train details';show(v,pos,sch,keys,unreliable?{minutes:null}:lastDelays.get(trip)||delay)};
+   marker.addEventListener('pointerdown',e=>e.stopPropagation());marker.addEventListener('click',select);
+   marker.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(e)}});
+   fragment.append(marker);
+   if(!unreliable){
+    predictions(trip).then(pr=>{
+     const info=delayInfo(sch,pr||[],v.attributes?.current_stop_sequence??0);
+     if(info.minutes!==null){lastDelays.set(trip,info);if(marker.isConnected){marker.setAttribute('class','train delay-'+info.band);updatePopupDelay(v.id,info)}}
+    }).catch(()=>{});
+   }
+   if(selectedId===v.id&&!$('popup').hidden&&!unreliable)updatePopupDelay(v.id,lastDelays.get(trip)||delay);
+  }
+  g.replaceChildren(fragment);
+  $('status').textContent=`${items.length} trips (${items.filter(i=>i.noLive).length} schedule-only)`;
+  $('diag').textContent=`${vehicleData.length} vehicle reports; ${items.length} plotted; ${items.filter(i=>i.noLive).length} schedule-only estimates. Gray ? is not a confirmed location.`;
  }catch(e){$('status').textContent='API error';$('diag').textContent=e.message}
  finally{updating=false}
 }
-        // Station facility alerts: resolve stop IDs through MBTA /stops, not by route membership.
+// Station facility alerts: resolve stop IDs through MBTA /stops, not by route membership.
 let facilityAlerts=[],stationStops=new Map(),facilityTimer=null,selectedStation=null;
 const stationCircles=[...document.querySelectorAll('#stations circle')];
 function stationAlertList(station){
@@ -981,21 +1046,29 @@ function stationAlertList(station){
   return stopId&&ids.has(String(stopId));
  }));
 }
+function alertCategory(a){
+ const effect=String(a.attributes?.effect||'').toUpperCase();
+ if(effect==='STATION_CLOSURE'||effect==='STOP_CLOSURE')return 'closure';
+ if(effect==='SHUTTLE')return 'shuttle';
+ if(effect==='SUSPENSION'||effect==='BYPASS')return 'yellow';
+ if(isFacilityAlert(a))return 'facility';
+ return null;
+}
+const stationColors={facility:'#f3982d',shuttle:'#2388e8',yellow:'#f4d34e',closure:'#e64c4c'};
 function showStation(station){
- selectedStation=station.name;selectedId=null;
- const token=++popupRequest;
- $('popup').hidden=false;
- $('popup').setAttribute('aria-label','Station details');
+ selectedStation=station.name;selectedId=null;++popupRequest;
+ $('popup').hidden=false;$('popup').setAttribute('aria-label','Station details');
  $('popup').querySelector('h2').textContent='Station details';
- setPopupRows([['Station',station.name]]);
- const box=$('popupBody');
- const title=document.createElement('h3');title.textContent='Facility alerts';box.append(title);
- const message=document.createElement('div');box.append(message);
  const list=stationAlertList(station);
- if(!list.length){message.textContent='No active facility alerts reported for this station.';return}
+ setPopupRows([['Station',station.name],['Active alerts',String(list.length)]]);
+ const box=$('popupBody'),title=document.createElement('h3');title.textContent='Station alerts';box.append(title);
+ if(!list.length){const msg=document.createElement('div');msg.textContent='No station-specific alerts reported.';box.append(msg);return}
  for(const alert of list){
   const e=document.createElement('div');e.className='alert';
-  e.textContent=alert.attributes?.header||alert.attributes?.description||'Facility alert';box.append(e);
+  const category=alertCategory(alert);
+  const label=document.createElement('strong');label.textContent=(category||'Station').replace(/^./,c=>c.toUpperCase())+' alert';
+  const description=document.createElement('div');description.textContent=alert.attributes?.header||alert.attributes?.description||'No description available';
+  e.append(label,description);box.append(e);
  }
 }
 function setupStationClicks(){
@@ -1012,14 +1085,21 @@ function setupStationClicks(){
 function paintFacilityMarkers(){
  stationCircles.forEach((circle,i)=>{
   const station=MODEL.stations[i];if(!station)return;
-  const count=stationAlertList(station).length;
-  circle.classList.toggle('station-facility-alert',count>0);
-  circle.setAttribute('aria-label',station.name+(count?', '+count+' facility alert'+(count===1?'':'s'):'')+', station details');
+  const list=stationAlertList(station);
+  const categories=[...new Set(list.map(alertCategory).filter(Boolean))];
+  // Closure first when several alerts exist; all categories remain visible through cycling.
+  categories.sort((a,b)=>['closure','shuttle','yellow','facility'].indexOf(a)-['closure','shuttle','yellow','facility'].indexOf(b));
+  circle.classList.remove('station-facility-alert','station-alert-shuttle','station-alert-yellow','station-alert-closure','station-alert-multi');
+  for(const name of ['--alert-a','--alert-b','--alert-c','--alert-d'])circle.style.removeProperty(name);
+  if(categories.length===1){circle.classList.add(categories[0]==='facility'?'station-facility-alert':'station-alert-'+categories[0])}
+  else if(categories.length>1){
+   circle.classList.add('station-alert-multi');
+   const cycle=categories.length===2?[categories[0],categories[1],categories[0],categories[1]]:categories.length===3?[categories[0],categories[1],categories[2],categories[2]]:categories;
+   ['--alert-a','--alert-b','--alert-c','--alert-d'].forEach((name,j)=>circle.style.setProperty(name,stationColors[cycle[j%cycle.length]]));
+  }
+  circle.setAttribute('aria-label',station.name+(list.length?', '+list.length+' station alerts: '+categories.join(', '):'')+', station details');
  });
- if(selectedStation&&!$('popup').hidden){
-  const station=MODEL.stations.find(s=>s.name===selectedStation);
-  if(station)showStation(station);
- }
+ if(selectedStation&&!$('popup').hidden){const station=MODEL.stations.find(s=>s.name===selectedStation);if(station)showStation(station)}
 }
 async function loadStationStopIds(){
  // All stops, including child platforms: parent_station maps platform alerts to a station.
@@ -1040,7 +1120,7 @@ async function refreshFacilityAlerts(){
  try{
   let url='/alerts?page[limit]=500',pages=0,found=[];
   while(url&&pages++<8){
-   const d=await get(url);found.push(...(d.data||[]).filter(isFacilityAlert));
+   const d=await get(url);found.push(...(d.data||[]).filter(a=>alertCategory(a)));
    const next=d.links?.next;url=next?new URL(next,API).pathname+new URL(next,API).search:null;
   }
   facilityAlerts=found;
