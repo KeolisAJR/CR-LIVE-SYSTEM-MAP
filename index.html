@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>MBTA Commuter Rail Live Schematic v1.1.8</title>
+    <title>MBTA Commuter Rail Live Schematic v1.1.9</title>
     <style>
         * {
             box-sizing: border-box
@@ -873,22 +873,34 @@ let popupRequest=0;
 const FACILITY_EFFECTS=new Set(['FACILITY_ISSUE','ELEVATOR_CLOSURE','ESCALATOR_CLOSURE','ELEVATOR_CLOSED','ESCALATOR_CLOSED']);
 function alertEntities(a){return a.attributes?.informed_entity || a.relationships?.informed_entity?.data || []}
 function isFacilityAlert(a){return FACILITY_EFFECTS.has(String(a.attributes?.effect||'').toUpperCase())}
-function isServiceAlert(a,trip,routeId){
- if(isFacilityAlert(a))return false;
- const entities=alertEntities(a);
- return entities.some(e=>(e.trip===trip||e.type==='trip'&&e.id===trip||e.route===routeId||e.type==='route'&&e.id===routeId) && !e.stop);
-}
-async function tripAlerts(trip,routeId){
- if(!trip&&!routeId)return [];
- // Only alerts explicitly targeting the trip or its published route; exclude facilities.
- const local=alerts.filter(a=>isServiceAlert(a,trip,routeId));
- if(!trip)return local;
- try{
-  const d=await get('/alerts?filter[trip]='+encodeURIComponent(trip)+'&page[limit]=100');
-  return [...new Map([...local,...(d.data||[]).filter(a=>isServiceAlert(a,trip,routeId))].map(a=>[a.id,a])).values()];
- }catch(e){return local}
-}
-
+  function isServiceAlert(a,trip,routeId){
+   if(isFacilityAlert(a))return false;
+   const entities=alertEntities(a);
+   return entities.some(e=>{
+    const tripMatch=trip&&(String(e.trip|| (e.type==='trip'?e.id:''))===String(trip));
+    const routeMatch=routeId&&(String(e.route||(e.type==='route'?e.id:''))===String(routeId));
+    // A stop-only alert is not a train alert. A route+stop alert may be
+    // operational, but a facility issue is already excluded above.
+    return tripMatch||routeMatch;
+   });
+  }
+  const serviceAlertCache=new Map();
+  async function tripAlerts(trip,routeId){
+   if(!trip&&!routeId)return [];
+   const key=String(trip)+'|'+String(routeId),old=serviceAlertCache.get(key);
+   if(old&&Date.now()-old.at<45000)return old.data;
+   // Use the full alert collection, not the initial BOARD/EXIT/RIDE snapshot.
+   const combined=[...alerts,...facilityAlerts];
+   const paths=[];
+   if(trip)paths.push('/alerts?filter[trip]='+encodeURIComponent(trip)+'&page[limit]=100');
+   if(routeId)paths.push('/alerts?filter[route]='+encodeURIComponent(routeId)+'&page[limit]=100');
+   const results=await Promise.allSettled(paths.map(p=>get(p)));
+   for(const r of results)if(r.status==='fulfilled')combined.push(...(r.value.data||[]));
+   const data=[...new Map(combined.filter(a=>isServiceAlert(a,trip,routeId)).map(a=>[a.id,a])).values()];
+   // Never overwrite a previously good result with an empty response on failure.
+   if(data.length||results.some(r=>r.status==='fulfilled'))serviceAlertCache.set(key,{at:Date.now(),data});
+   return data.length?data:(old?.data||[]);
+  }
 const alias = { 'CR-FallRiver': 'Fall River', 'CR-NewBedford': 'New Bedford', 'CR-Worcester': 'Framingham/Worcester', 'CR-Foxboro': 'Foxboro', 'CR-Providence': 'Providence', 'CR-Stoughton': 'Stoughton' };
         function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '') }; function namesFor(route) { let s = route?.attributes?.long_name || route?.attributes?.short_name || route?.id || ''; return [s, ...Object.entries(alias).filter(([k, v]) => norm(s).includes(norm(v))).map(([k]) => k)].map(norm) }
         async function get(path) { const u = API + path + (path.includes('?') ? '&' : '?') + 'api_key=' + KEY; const r = await fetch(u); if (!r.ok) throw Error('MBTA API ' + r.status); return r.json() }
@@ -1128,7 +1140,7 @@ async function refreshFacilityAlerts(){
  }catch(e){console.warn('Facility alerts unavailable',e)}
 }
 setupStationClicks();
-async function init() { loadStationStopIds().then(refreshFacilityAlerts); facilityTimer=setInterval(refreshFacilityAlerts,60000); try { const a = await get('/alerts?filter[activity]=BOARD,EXIT,RIDE&filter[route_type]=2&page[limit]=100'); alerts = a.data } catch (e) { $('diag').textContent = 'Alerts unavailable: ' + e.message } await update(); timer = setInterval(update, 5000) } $('interval').onchange = () => { clearInterval(timer); timer = setInterval(update, 5000) };
+async function init() { loadStationStopIds().then(refreshFacilityAlerts); facilityTimer=setInterval(refreshFacilityAlerts,60000); try { await refreshFacilityAlerts() } catch (e) { console.warn('Alerts unavailable',e) } await update(); timer = setInterval(update, 5000) } $('interval').onchange = () => { clearInterval(timer); timer = setInterval(update, 5000) };
         function dismissPopup(){if(!$('popup').hidden){$('popup').hidden=true;selectedId=null;selectedStation=null;popupRequest++}}
         document.addEventListener('pointerdown',e=>{if(!$('popup').hidden&&!e.target.closest('#popup')&&!e.target.closest('.train')&&!e.target.closest('#stations circle'))dismissPopup()});
         document.addEventListener('keydown',e=>{if(e.key==='Escape')dismissPopup()});
