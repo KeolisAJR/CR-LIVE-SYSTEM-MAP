@@ -179,18 +179,6 @@
 .train.delay-unknown .train-body {fill:#aeb8c7}
 @keyframes severe-delay {0%,49%{fill:#e64c4c}50%,100%{fill:#101820}}
 .train.delay-critical .train-body {animation:severe-delay 1.1s steps(1,end) infinite}
-/* Boarding indicator applies to the pill fill only, leaving its text readable. */
-@keyframes boarding-pulse {0%,44%,100%{fill:var(--pill-color)} 50%,94%{fill:#fff}}
-@keyframes boarding-critical {0%,29%{fill:#e64c4c} 33%,62%{fill:#101820} 66%,95%{fill:#fff} 100%{fill:#e64c4c}}
-.train.at-station.delay-green{--pill-color:#3bbf75}
-.train.at-station.delay-yellow{--pill-color:#f4d34e}
-.train.at-station.delay-orange{--pill-color:#f39939}
-.train.at-station.delay-red{--pill-color:#e64c4c}
-.train.at-station.delay-unknown{--pill-color:#aeb8c7}
-.train.at-station:not(.delay-critical) .train-body{animation:boarding-pulse 1.6s steps(1,end) infinite}
-.train.at-station.delay-critical .train-body{animation:boarding-critical 1.65s steps(1,end) infinite}
-@media(prefers-reduced-motion:reduce){.train.at-station .train-body{animation:none!important}}
-
 @media(prefers-reduced-motion:reduce){.train.delay-critical .train-body{animation:none;fill:#101820;stroke:#e64c4c;stroke-width:2}}
 #popup{z-index:30} #popupBody{overflow-wrap:anywhere} #popupBody .kv{display:grid;grid-template-columns:115px minmax(0,1fr);gap:6px;padding:5px 0;border-bottom:1px solid #e9edf3} #popupBody .key{font-weight:650;color:#506079} #popupBody .value{color:#19283d} #popupBody .alert{margin:8px 0;padding:9px;border-left:3px solid #e49c25;background:#fff8e8}
 #delayLegend{font-size:11px;color:#e7edf8;display:flex;align-items:center;gap:6px;flex-wrap:wrap}#delayLegend .swatch{width:9px;height:9px;border-radius:50%;display:inline-block}
@@ -1108,9 +1096,6 @@ async function update(){
      if(saved&&Date.now()-saved.at>DELAY_TTL)lastDelays.delete(trip);
      const delay=unreliable?{minutes:null,band:'unknown'}:(lastDelays.get(trip)?.info||{minutes:null,band:'unknown'});
    const marker=document.createElementNS(ns,'g');item.marker=marker;marker.setAttribute('class','train delay-'+(unreliable?'unknown':delay.band));
-   // STOPPED_AT is a verified stop report; don't infer boarding from an estimated gray position.
-   const atStation=!unreliable && String(v.attributes?.current_status||'').toUpperCase()==='STOPPED_AT';
-   if(atStation)marker.classList.add('at-station');
    marker.setAttribute('transform',`translate(${pos.p.x+(item.offsetX||0)} ${pos.p.y+(item.offsetY||0)})`);
    // A pill is an undirected track label: choose the equivalent angle that keeps text upright.
    const rawAngle=Number.isFinite(pos.angle)?pos.angle:0;
@@ -1120,7 +1105,12 @@ async function update(){
    const visual=document.createElementNS(ns,'g');visual.setAttribute('transform',`rotate(${localAngle})`);marker.append(visual);
    const hit=document.createElementNS(ns,'circle');hit.setAttribute('class','train-hit');hit.setAttribute('r','15');visual.append(hit);
    const body=document.createElementNS(ns,'rect');body.setAttribute('class','train-body');body.setAttribute('x','-12');body.setAttribute('y','-6.5');body.setAttribute('width','24');body.setAttribute('height','13');body.setAttribute('rx','5');visual.append(body);
-   const arrow=document.createElementNS(ns,'polygon');arrow.setAttribute('class','train-arrow');arrow.setAttribute('points','12,-3 18,0 12,3');visual.append(arrow);
+   // Direction is independent of the 180-degree text readability correction.
+   // position()/fallbackPosition() supply a tangent pointing toward the next scheduled stop.
+   const directionLayer=document.createElementNS(ns,'g');
+   directionLayer.setAttribute('transform',`rotate(${rawAngle})`);marker.append(directionLayer);
+   const arrow=document.createElementNS(ns,'polygon');arrow.setAttribute('class','train-arrow');
+   arrow.setAttribute('points','12,-3 18,0 12,3');directionLayer.append(arrow);
    const txt=document.createElementNS(ns,'text');txt.setAttribute('class','train-number');txt.setAttribute('text-anchor','middle');txt.setAttribute('dy','3');
    const tripName=v._trainName||included(d,'trip',trip)?.attributes?.name||v.attributes?.label||trip||'T';
    txt.textContent=unreliable?'?'+String(tripName).split(' ')[0].slice(0,4):String(tripName).split(' ')[0].slice(0,5);visual.append(txt);v._trainName=tripName;
@@ -1134,7 +1124,7 @@ async function update(){
    if(!unreliable){
     predictions(trip).then(pr=>{
      const info=delayInfo(sch,pr||[],v.attributes?.current_stop_sequence??0);
-     if(info.minutes!==null){lastDelays.set(trip,{info,at:Date.now()});if(marker.isConnected){marker.setAttribute('class','train delay-'+info.band+(atStation?' at-station':''));updatePopupDelay(v.id,info)}}
+     if(info.minutes!==null){lastDelays.set(trip,{info,at:Date.now()});if(marker.isConnected){marker.setAttribute('class','train delay-'+info.band);updatePopupDelay(v.id,info)}}
     }).catch(()=>{});
    }
    if(selectedId===v.id&&!$('popup').hidden&&!unreliable)updatePopupDelay(v.id,lastDelays.get(trip)?.info||delay);
